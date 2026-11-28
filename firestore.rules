@@ -1,0 +1,489 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidMemberUids(listVal) {
+      return listVal is list &&
+             listVal.size() >= 1 &&
+             listVal.size() <= 50 &&
+             listVal[0] is string &&
+             isValidId(listVal[0]);
+    }
+
+    function isValidCreateTimestamps(data) {
+      return data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidUpdateTimestamps(data, prev) {
+      return data.createdAt == prev.createdAt &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function masjidDoc(masjidId) {
+      return get(/databases/$(database)/documents/masjids/$(masjidId)).data;
+    }
+
+    function isParentMasjidMember(masjidId) {
+      return exists(/databases/$(database)/documents/masjids/$(masjidId)) &&
+             request.auth.uid in masjidDoc(masjidId).memberUids;
+    }
+
+    function isValidSharedCreateMeta(masjidId, docId, data) {
+      return isValidId(masjidId) &&
+             isValidId(docId) &&
+             data.masjidId == masjidId &&
+             data.createdByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             request.auth.uid in data.memberUids &&
+             isValidCreateTimestamps(data) &&
+             isParentMasjidMember(masjidId) &&
+             data.memberUids == masjidDoc(masjidId).memberUids;
+    }
+
+    function isValidMemberSyncUpdate(masjidId, data, prev) {
+      return request.auth.uid in prev.memberUids &&
+             isParentMasjidMember(masjidId) &&
+             isValidMemberUids(data.memberUids) &&
+             data.memberUids == masjidDoc(masjidId).memberUids &&
+             isValidUpdateTimestamps(data, prev) &&
+             data.diff(prev).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return isValidId(data.userId) &&
+             isBoundedString(data.displayName, 1, 100) &&
+             (!('email' in data) || isBoundedString(data.email, 0, 120)) &&
+             (!('activeMasjidId' in data) || isValidId(data.activeMasjidId));
+    }
+
+    function isValidMasjidInvite(data) {
+      return isValidId(data.masjidId) &&
+             isBoundedString(data.masjidName, 2, 100) &&
+             isValidId(data.ownerId);
+    }
+
+    function isValidPin(val) {
+      return val is string && val.matches('^[0-9]{4}$');
+    }
+
+    function isValidMasjid(data) {
+      return isBoundedString(data.name, 2, 100) &&
+             isValidId(data.joinCode) &&
+             data.joinCode.size() >= 6 &&
+             data.joinCode.size() <= 24 &&
+             isValidId(data.ownerId) &&
+             isValidMemberUids(data.memberUids) &&
+             isBoundedString(data.officer1Name, 1, 50) &&
+             isBoundedString(data.officer2Name, 1, 50) &&
+             (!('pinPetugas' in data) || isValidPin(data.pinPetugas)) &&
+             (!('pinSekretaris' in data) || isValidPin(data.pinSekretaris)) &&
+             (!('pinBendahara' in data) || isValidPin(data.pinBendahara)) &&
+             (!('pinPengurus' in data) || isValidPin(data.pinPengurus)) &&
+             (!('pinKetuaApproval' in data) || isValidPin(data.pinKetuaApproval));
+    }
+
+    function isValidKkRecord(data) {
+      return isBoundedString(data.namaKk, 1, 100) &&
+             isBoundedString(data.rt, 1, 20);
+    }
+
+    function isValidInfaqEntryRecord(data) {
+      return isValidId(data.kkId) &&
+             isBoundedString(data.namaKk, 1, 100) &&
+             isBoundedString(data.rt, 1, 20) &&
+             data.mingguKe is int && data.mingguKe >= 1 && data.mingguKe <= 5 &&
+             data.bulan is int && data.bulan >= 1 && data.bulan <= 12 &&
+             data.tahun is int && data.tahun >= 2020 && data.tahun <= 2100 &&
+             data.jumlahMinggu is int && data.jumlahMinggu >= 1 && data.jumlahMinggu <= 260 &&
+             isBoundedString(data.keteranganPeriode, 1, 200) &&
+             data.jumlahSetor is int && data.jumlahSetor > 0 && data.jumlahSetor <= 1000000000 &&
+             isBoundedString(data.petugasId, 1, 40) &&
+             isBoundedString(data.petugasNama, 1, 60) &&
+             data.recordedAtMillis is int && data.recordedAtMillis > 0;
+    }
+
+    function isValidInfaqWeekSlotRecord(data) {
+      return isValidId(data.entryId) &&
+             isValidId(data.kkId) &&
+             data.tahun is int && data.tahun >= 2020 && data.tahun <= 2100 &&
+             data.bulan is int && data.bulan >= 1 && data.bulan <= 12 &&
+             data.mingguKe is int && data.mingguKe >= 1 && data.mingguKe <= 5;
+    }
+
+    function isValidDonaturRecord(data) {
+      return data.tanggalMillis is int && data.tanggalMillis > 0 &&
+             isBoundedString(data.namaDonatur, 1, 100) &&
+             isBoundedString(data.asalAlamat, 0, 150) &&
+             data.jumlahDonasi is int && data.jumlahDonasi > 0 && data.jumlahDonasi <= 10000000000 &&
+             isBoundedString(data.keterangan, 0, 300) &&
+             isBoundedString(data.petugasId, 1, 40) &&
+             isBoundedString(data.petugasNama, 1, 60);
+    }
+
+    function isValidSetoranRecord(data) {
+      return data.tanggalMillis is int && data.tanggalMillis > 0 &&
+             isBoundedString(data.penerimaSetor, 1, 80) &&
+             data.jumlahSetor is int && data.jumlahSetor > 0 && data.jumlahSetor <= 10000000000 &&
+             isBoundedString(data.petugasId, 1, 40) &&
+             isBoundedString(data.petugasNama, 1, 60) &&
+             isBoundedString(data.tandaTanganPenyetor, 1, 20000) &&
+             isBoundedString(data.tandaTanganPenerima, 1, 20000) &&
+             data.verifiedByBendahara is bool &&
+             (!('verifiedAtMillis' in data) || (data.verifiedAtMillis is int && data.verifiedAtMillis >= 0)) &&
+             isBoundedString(data.catatanBendahara, 0, 300);
+    }
+
+    function isValidPemasukanLainRecord(data) {
+      return data.tanggalMillis is int && data.tanggalMillis > 0 &&
+             isBoundedString(data.sumber, 1, 120) &&
+             data.jumlah is int && data.jumlah > 0 && data.jumlah <= 10000000000 &&
+             isBoundedString(data.keterangan, 0, 300);
+    }
+
+    function isValidPengeluaranRecord(data) {
+      return data.tanggalMillis is int && data.tanggalMillis > 0 &&
+             isBoundedString(data.kategori, 1, 60) &&
+             isBoundedString(data.uraian, 1, 200) &&
+             isBoundedString(data.penerima, 0, 100) &&
+             data.jumlah is int && data.jumlah > 0 && data.jumlah <= 10000000000 &&
+             isBoundedString(data.keterangan, 0, 300) &&
+             data.statusPersetujuan in ['MENUNGGU', 'DISETUJUI', 'DITOLAK'] &&
+             (!('disetujuiAtMillis' in data) || (data.disetujuiAtMillis is int && data.disetujuiAtMillis >= 0)) &&
+             isBoundedString(data.catatanKetua, 0, 300);
+    }
+
+    function isValidAnggaranPosRecord(data) {
+      return isBoundedString(data.namaPos, 1, 120) &&
+             isBoundedString(data.kategoriTerkait, 1, 60) &&
+             data.targetDana is int && data.targetDana > 0 && data.targetDana <= 100000000000 &&
+             isBoundedString(data.catatan, 0, 300);
+    }
+
+    // --- COLLECTIONS ---
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeMasjidId', 'createdAt', 'updatedAt']) &&
+                       isValidCreateTimestamps(incoming()) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       isValidUpdateTimestamps(incoming(), existing()) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeMasjidId', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /masjidInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       inviteCode.size() >= 6 &&
+                       inviteCode.size() <= 24 &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['masjidId', 'masjidName', 'ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['masjidId', 'masjidName', 'ownerId', 'createdAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidMasjidInvite(incoming()) &&
+                       exists(/databases/$(database)/documents/masjids/$(incoming().masjidId)) &&
+                       masjidDoc(incoming().masjidId).ownerId == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+
+    match /masjids/{masjidId} {
+      allow get: if isSignedIn() && isValidId(masjidId) && resource != null && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(masjidId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['name', 'joinCode', 'ownerId', 'memberUids', 'officer1Name', 'officer2Name', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'joinCode', 'ownerId', 'memberUids', 'officer1Name', 'officer2Name', 'pinPetugas', 'pinSekretaris', 'pinBendahara', 'pinPengurus', 'pinKetuaApproval', 'createdAt', 'updatedAt']) &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       isValidCreateTimestamps(incoming()) &&
+                       isValidMasjid(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(masjidId) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().joinCode == existing().joinCode &&
+                       isValidUpdateTimestamps(incoming(), existing()) &&
+                       isValidMasjid(incoming()) &&
+                       (
+                         // Action: Member updates officer names, masjid display name, or synced PINs
+                         (request.auth.uid in existing().memberUids &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'officer1Name', 'officer2Name', 'pinPetugas', 'pinSekretaris', 'pinBendahara', 'pinPengurus', 'pinKetuaApproval', 'updatedAt'])) ||
+                         // Action: New DKM member joins via invite code
+                         (!(request.auth.uid in existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                          exists(/databases/$(database)/documents/masjidInvites/$(existing().joinCode)) &&
+                          get(/databases/$(database)/documents/masjidInvites/$(existing().joinCode)).data.masjidId == masjidId)
+                       );
+
+      allow delete: if false;
+
+      match /kk_list/{kkId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(kkId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'namaKk', 'rt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'namaKk', 'rt', 'createdAt', 'updatedAt']) &&
+                         isValidKkRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, kkId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(kkId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidKkRecord(incoming()) &&
+                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(kkId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+
+      match /infaq_entries/{entryId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(entryId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'kkId', 'namaKk', 'rt', 'mingguKe', 'bulan', 'tahun', 'jumlahMinggu', 'keteranganPeriode', 'jumlahSetor', 'petugasId', 'petugasNama', 'recordedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'kkId', 'namaKk', 'rt', 'mingguKe', 'bulan', 'tahun', 'jumlahMinggu', 'keteranganPeriode', 'jumlahSetor', 'petugasId', 'petugasNama', 'recordedAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidInfaqEntryRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, entryId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(entryId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidInfaqEntryRecord(incoming()) &&
+                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(entryId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+
+      match /infaq_week_slots/{slotId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(slotId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'entryId', 'kkId', 'tahun', 'bulan', 'mingguKe', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'entryId', 'kkId', 'tahun', 'bulan', 'mingguKe', 'createdAt', 'updatedAt']) &&
+                         isValidInfaqWeekSlotRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, slotId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(slotId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidInfaqWeekSlotRecord(incoming()) &&
+                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(slotId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+
+      match /donatur_entries/{donaturId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(donaturId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'namaDonatur', 'asalAlamat', 'jumlahDonasi', 'keterangan', 'petugasId', 'petugasNama', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'namaDonatur', 'asalAlamat', 'jumlahDonasi', 'keterangan', 'petugasId', 'petugasNama', 'createdAt', 'updatedAt']) &&
+                         isValidDonaturRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, donaturId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(donaturId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidDonaturRecord(incoming()) &&
+                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(donaturId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+
+      match /setoran_entries/{setoranId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(setoranId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'penerimaSetor', 'jumlahSetor', 'petugasId', 'petugasNama', 'tandaTanganPenyetor', 'tandaTanganPenerima', 'verifiedByBendahara', 'catatanBendahara', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'penerimaSetor', 'jumlahSetor', 'petugasId', 'petugasNama', 'tandaTanganPenyetor', 'tandaTanganPenerima', 'verifiedByBendahara', 'verifiedAtMillis', 'catatanBendahara', 'createdAt', 'updatedAt']) &&
+                         incoming().verifiedByBendahara == false &&
+                         !('verifiedAtMillis' in incoming()) &&
+                         isValidSetoranRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, setoranId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(setoranId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidSetoranRecord(incoming()) &&
+                         (
+                           // Action: Bendahara verifies or cancels verification of cash deposit
+                           (request.auth.uid in existing().memberUids &&
+                            isParentMasjidMember(masjidId) &&
+                            incoming().memberUids == existing().memberUids &&
+                            isValidUpdateTimestamps(incoming(), existing()) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['verifiedByBendahara', 'verifiedAtMillis', 'catatanBendahara', 'updatedAt'])) ||
+                           // Action: Member list sync
+                           isValidMemberSyncUpdate(masjidId, incoming(), existing())
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(setoranId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+
+      match /pemasukan_lain/{pemasukanId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(pemasukanId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'sumber', 'jumlah', 'keterangan', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'sumber', 'jumlah', 'keterangan', 'createdAt', 'updatedAt']) &&
+                         isValidPemasukanLainRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, pemasukanId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(pemasukanId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidPemasukanLainRecord(incoming()) &&
+                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(pemasukanId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+
+      match /pengeluaran_entries/{pengeluaranId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(pengeluaranId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'kategori', 'uraian', 'penerima', 'jumlah', 'keterangan', 'statusPersetujuan', 'catatanKetua', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'tanggalMillis', 'kategori', 'uraian', 'penerima', 'jumlah', 'keterangan', 'statusPersetujuan', 'disetujuiAtMillis', 'catatanKetua', 'createdAt', 'updatedAt']) &&
+                         incoming().statusPersetujuan == 'MENUNGGU' &&
+                         !('disetujuiAtMillis' in incoming()) &&
+                         isValidPengeluaranRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, pengeluaranId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(pengeluaranId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidPengeluaranRecord(incoming()) &&
+                         (
+                           // Action: Ketua Panitia approves, rejects, or resets status to pending
+                           (request.auth.uid in existing().memberUids &&
+                            isParentMasjidMember(masjidId) &&
+                            incoming().memberUids == existing().memberUids &&
+                            isValidUpdateTimestamps(incoming(), existing()) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['statusPersetujuan', 'disetujuiAtMillis', 'catatanKetua', 'updatedAt'])) ||
+                           // Action: Member list sync
+                           isValidMemberSyncUpdate(masjidId, incoming(), existing())
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(pengeluaranId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+
+      match /anggaran_pos/{posId} {
+        allow get: if isSignedIn() && isValidId(masjidId) && isValidId(posId) && isParentMasjidMember(masjidId);
+        allow list: if isSignedIn() && isParentMasjidMember(masjidId) && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'namaPos', 'kategoriTerkait', 'targetDana', 'catatan', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'namaPos', 'kategoriTerkait', 'targetDana', 'catatan', 'createdAt', 'updatedAt']) &&
+                         isValidAnggaranPosRecord(incoming()) &&
+                         isValidSharedCreateMeta(masjidId, posId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(posId) &&
+                         incoming().masjidId == existing().masjidId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         isValidAnggaranPosRecord(incoming()) &&
+                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         isValidId(masjidId) &&
+                         isValidId(posId) &&
+                         (resource == null || request.auth.uid in existing().memberUids) &&
+                         isParentMasjidMember(masjidId);
+      }
+    }
+  }
+}

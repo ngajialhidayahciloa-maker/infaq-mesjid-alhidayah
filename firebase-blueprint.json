@@ -1,0 +1,249 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated DKM user profile linking their active Masjid workspace.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "activeMasjidId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "MasjidInvite": {
+      "title": "MasjidInvite",
+      "description": "Join code lookup document mapping an invite code to a Masjid workspace.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "masjidName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()." }
+      },
+      "required": ["masjidId", "masjidName", "ownerId", "createdAt"]
+    },
+    "MasjidWorkspace": {
+      "title": "MasjidWorkspace",
+      "description": "Shared Masjid Al-Hidayah workspace holding membership UIDs and officer profile names.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "joinCode": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "officer1Name": { "type": "string" },
+        "officer2Name": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "joinCode", "ownerId", "memberUids", "officer1Name", "officer2Name", "createdAt", "updatedAt"]
+    },
+    "KkRecord": {
+      "title": "KkRecord",
+      "description": "Registered household (Kepala Keluarga) participating in weekly infaq.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "namaKk": { "type": "string" },
+        "rt": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "namaKk", "rt", "createdAt", "updatedAt"]
+    },
+    "InfaqEntryRecord": {
+      "title": "InfaqEntryRecord",
+      "description": "Weekly KK infaq payment recorded by an identified field officer.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "kkId": { "type": "string" },
+        "namaKk": { "type": "string" },
+        "rt": { "type": "string" },
+        "mingguKe": { "type": "integer" },
+        "bulan": { "type": "integer" },
+        "tahun": { "type": "integer" },
+        "jumlahMinggu": { "type": "integer" },
+        "keteranganPeriode": { "type": "string" },
+        "jumlahSetor": { "type": "integer" },
+        "petugasId": { "type": "string" },
+        "petugasNama": { "type": "string" },
+        "recordedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "kkId", "namaKk", "rt", "mingguKe", "bulan", "tahun", "jumlahMinggu", "keteranganPeriode", "jumlahSetor", "petugasId", "petugasNama", "recordedAtMillis", "createdAt", "updatedAt"]
+    },
+    "InfaqWeekSlotRecord": {
+      "title": "InfaqWeekSlotRecord",
+      "description": "Deterministic week lock slot preventing duplicate weekly KK payments across devices.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "entryId": { "type": "string" },
+        "kkId": { "type": "string" },
+        "tahun": { "type": "integer" },
+        "bulan": { "type": "integer" },
+        "mingguKe": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "entryId", "kkId", "tahun", "bulan", "mingguKe", "createdAt", "updatedAt"]
+    },
+    "DonaturRecord": {
+      "title": "DonaturRecord",
+      "description": "Free-amount donor contribution recorded by an identified field officer.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "tanggalMillis": { "type": "integer" },
+        "namaDonatur": { "type": "string" },
+        "asalAlamat": { "type": "string" },
+        "jumlahDonasi": { "type": "integer" },
+        "keterangan": { "type": "string" },
+        "petugasId": { "type": "string" },
+        "petugasNama": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "tanggalMillis", "namaDonatur", "asalAlamat", "jumlahDonasi", "keterangan", "petugasId", "petugasNama", "createdAt", "updatedAt"]
+    },
+    "SetoranRecord": {
+      "title": "SetoranRecord",
+      "description": "Cash handover from a field officer to Bendahara with dual signatures and verification status.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "tanggalMillis": { "type": "integer" },
+        "penerimaSetor": { "type": "string" },
+        "jumlahSetor": { "type": "integer" },
+        "petugasId": { "type": "string" },
+        "petugasNama": { "type": "string" },
+        "tandaTanganPenyetor": { "type": "string" },
+        "tandaTanganPenerima": { "type": "string" },
+        "verifiedByBendahara": { "type": "boolean" },
+        "verifiedAtMillis": { "type": "integer" },
+        "catatanBendahara": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "tanggalMillis", "penerimaSetor", "jumlahSetor", "petugasId", "petugasNama", "tandaTanganPenyetor", "tandaTanganPenerima", "verifiedByBendahara", "catatanBendahara", "createdAt", "updatedAt"]
+    },
+    "PemasukanLainRecord": {
+      "title": "PemasukanLainRecord",
+      "description": "Other income recorded by Sekretaris.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "tanggalMillis": { "type": "integer" },
+        "sumber": { "type": "string" },
+        "jumlah": { "type": "integer" },
+        "keterangan": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "tanggalMillis", "sumber", "jumlah", "keterangan", "createdAt", "updatedAt"]
+    },
+    "PengeluaranRecord": {
+      "title": "PengeluaranRecord",
+      "description": "Construction expense submitted by Sekretaris and approved/rejected by Ketua Panitia.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "tanggalMillis": { "type": "integer" },
+        "kategori": { "type": "string" },
+        "uraian": { "type": "string" },
+        "penerima": { "type": "string" },
+        "jumlah": { "type": "integer" },
+        "keterangan": { "type": "string" },
+        "statusPersetujuan": { "type": "string", "enum": ["MENUNGGU", "DISETUJUI", "DITOLAK"] },
+        "disetujuiAtMillis": { "type": "integer" },
+        "catatanKetua": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "tanggalMillis", "kategori", "uraian", "penerima", "jumlah", "keterangan", "statusPersetujuan", "catatanKetua", "createdAt", "updatedAt"]
+    },
+    "AnggaranPosRecord": {
+      "title": "AnggaranPosRecord",
+      "description": "Construction budget line item managed by Bendahara.",
+      "type": "object",
+      "properties": {
+        "masjidId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "namaPos": { "type": "string" },
+        "kategoriTerkait": { "type": "string" },
+        "targetDana": { "type": "integer" },
+        "catatan": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masjidId", "createdByUid", "memberUids", "namaPos", "kategoriTerkait", "targetDana", "catatan", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile storing active Masjid workspace ID."
+    },
+    "/masjidInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/MasjidInvite" },
+      "description": "Direct-lookup invite documents for joining a Masjid workspace."
+    },
+    "/masjids/{masjidId}": {
+      "schema": { "$ref": "#/entities/MasjidWorkspace" },
+      "description": "Shared Masjid workspace metadata, member UIDs, and officer profile names."
+    },
+    "/masjids/{masjidId}/kk_list/{kkId}": {
+      "schema": { "$ref": "#/entities/KkRecord" },
+      "description": "Registered household (KK) directory."
+    },
+    "/masjids/{masjidId}/infaq_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/InfaqEntryRecord" },
+      "description": "Weekly KK infaq transactions."
+    },
+    "/masjids/{masjidId}/infaq_week_slots/{slotId}": {
+      "schema": { "$ref": "#/entities/InfaqWeekSlotRecord" },
+      "description": "Locked weekly payment slots per KK."
+    },
+    "/masjids/{masjidId}/donatur_entries/{donaturId}": {
+      "schema": { "$ref": "#/entities/DonaturRecord" },
+      "description": "Free-amount donor contributions."
+    },
+    "/masjids/{masjidId}/setoran_entries/{setoranId}": {
+      "schema": { "$ref": "#/entities/SetoranRecord" },
+      "description": "Officer-to-Bendahara cash deposits and verification state."
+    },
+    "/masjids/{masjidId}/pemasukan_lain/{pemasukanId}": {
+      "schema": { "$ref": "#/entities/PemasukanLainRecord" },
+      "description": "Additional income records entered by Sekretaris."
+    },
+    "/masjids/{masjidId}/pengeluaran_entries/{pengeluaranId}": {
+      "schema": { "$ref": "#/entities/PengeluaranRecord" },
+      "description": "Expenses submitted by Sekretaris and approved/rejected by Ketua."
+    },
+    "/masjids/{masjidId}/anggaran_pos/{posId}": {
+      "schema": { "$ref": "#/entities/AnggaranPosRecord" },
+      "description": "Construction RAB budget targets managed by Bendahara."
+    }
+  }
+}

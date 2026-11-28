@@ -1,0 +1,6 @@
+{
+  "name": "Infaq Al-Hidayah",
+  "description": "Aplikasi pencatatan infaq pembangunan Masjid Al-Hidayah Ciloa dengan akses masuk pengguna berbasis peran dan PIN.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
