@@ -14,11 +14,22 @@ import com.example.data.local.PengeluaranEntity
 import com.example.data.local.STATUS_PENGELUARAN_DISETUJUI
 import com.example.data.local.STATUS_PENGELUARAN_MENUNGGU
 import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_BENDAHARA_ID
+import com.example.data.remote.COLLECTOR_PENGURUS_ID
+import com.example.data.remote.COLLECTOR_PENGURUS_NAME
+import com.example.data.remote.COLLECTOR_SEKRETARIS_ID
+import com.example.data.remote.COLLECTOR_SEKRETARIS_NAME
+import com.example.data.remote.DonaturDepositStatus
 import com.example.data.remote.MasjidWorkspace
 import com.example.data.remote.OfficerCustodySummary
+import com.example.data.remote.RoleCustodySummary
 import com.example.data.remote.computeOfficerCustodySummaries
+import com.example.data.remote.computeRoleDepositSummary
 import com.example.data.remote.extractFirestoreException
 import com.example.data.remote.friendlyFirestoreMessage
+import com.example.data.remote.isOfficerCollectorId
+import com.example.data.remote.normalizeDonaturCollectorId
+import com.example.data.remote.resolveDonaturDepositStatusMap
 import com.example.util.formatRupiah
 import com.example.util.monthName
 import kotlinx.coroutines.CancellationException
@@ -89,9 +100,13 @@ data class BendaharaUiState(
     val menungguVerifikasi: Long = 0L,
     val sudahTerverifikasi: Long = 0L,
     val diTanganPetugas: Long = 0L,
+    val diTanganSekretaris: Long = 0L,
+    val diTanganPengurus: Long = 0L,
     val kasTerverifikasiDiBendahara: Long = 0L,
     val totalTargetAnggaran: Long = 0L,
-    val officerCustodySummaries: List<OfficerCustodySummary> = emptyList()
+    val officerCustodySummaries: List<OfficerCustodySummary> = emptyList(),
+    val roleCustodySummaries: List<RoleCustodySummary> = emptyList(),
+    val donaturDepositStatuses: Map<String, DonaturDepositStatus> = emptyMap()
 ) {
     val persenDanaTerhadapTarget: Int
         get() = if (totalTargetAnggaran <= 0L) {
@@ -175,13 +190,37 @@ class BendaharaViewModel(
         val pendingPengeluaranTotal = pendingPengeluaran.sumOf { it.jumlah }
         val sisaSaldo = totalDanaTerkumpul - totalPengeluaran
 
+        val officerDonaturTotal = bundle.donaturEntries
+            .filter { isOfficerCollectorId(it.petugasId) }
+            .sumOf { it.jumlahDonasi }
+        val bendaharaDirectDonaturTotal = bundle.donaturEntries
+            .filter { normalizeDonaturCollectorId(it.petugasId) == COLLECTOR_BENDAHARA_ID }
+            .sumOf { it.jumlahDonasi }
+        val officerSetoranTotal = bundle.setoranHistory
+            .filter { isOfficerCollectorId(it.petugasId) }
+            .sumOf { it.jumlahSetor }
         val sudahDisetorPetugas = bundle.setoranHistory.sumOf { it.jumlahSetor }
         val sudahTerverifikasi = bundle.setoranHistory
             .filter { it.verifiedByBendahara }
             .sumOf { it.jumlahSetor }
         val menungguVerifikasi = (sudahDisetorPetugas - sudahTerverifikasi).coerceAtLeast(0L)
-        val diTanganPetugas = ((totalInfaqKk + totalDonatur) - sudahDisetorPetugas).coerceAtLeast(0L)
-        val kasTerverifikasiDiBendahara = (sudahTerverifikasi + totalPemasukanLain) - totalPengeluaran
+        val diTanganPetugas = ((totalInfaqKk + officerDonaturTotal) - officerSetoranTotal).coerceAtLeast(0L)
+
+        val sekretarisCustody = computeRoleDepositSummary(
+            collectorId = COLLECTOR_SEKRETARIS_ID,
+            collectorName = COLLECTOR_SEKRETARIS_NAME,
+            donaturEntries = bundle.donaturEntries,
+            setoranHistory = bundle.setoranHistory
+        )
+        val pengurusCustody = computeRoleDepositSummary(
+            collectorId = COLLECTOR_PENGURUS_ID,
+            collectorName = COLLECTOR_PENGURUS_NAME,
+            donaturEntries = bundle.donaturEntries,
+            setoranHistory = bundle.setoranHistory
+        )
+        val diTanganSekretaris = sekretarisCustody.kasDiTangan
+        val diTanganPengurus = pengurusCustody.kasDiTangan
+        val kasTerverifikasiDiBendahara = sudahTerverifikasi + totalPemasukanLain + bendaharaDirectDonaturTotal
 
         val pengeluaranByKategori = approvedPengeluaran
             .groupBy { it.kategori }
@@ -198,6 +237,11 @@ class BendaharaViewModel(
 
         val officerSummaries = computeOfficerCustodySummaries(
             workspace = workspace,
+            infaqEntries = bundle.infaqEntries,
+            donaturEntries = bundle.donaturEntries,
+            setoranHistory = bundle.setoranHistory
+        )
+        val donaturStatuses = resolveDonaturDepositStatusMap(
             infaqEntries = bundle.infaqEntries,
             donaturEntries = bundle.donaturEntries,
             setoranHistory = bundle.setoranHistory
@@ -222,9 +266,13 @@ class BendaharaViewModel(
             menungguVerifikasi = menungguVerifikasi,
             sudahTerverifikasi = sudahTerverifikasi,
             diTanganPetugas = diTanganPetugas,
+            diTanganSekretaris = diTanganSekretaris,
+            diTanganPengurus = diTanganPengurus,
             kasTerverifikasiDiBendahara = kasTerverifikasiDiBendahara,
             totalTargetAnggaran = anggaranEntities.sumOf { it.targetDana },
-            officerCustodySummaries = officerSummaries
+            officerCustodySummaries = officerSummaries,
+            roleCustodySummaries = listOf(sekretarisCustody, pengurusCustody),
+            donaturDepositStatuses = donaturStatuses
         )
     }.catch { error ->
         val firestoreError = extractFirestoreException(error)
@@ -235,6 +283,77 @@ class BendaharaViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = BendaharaUiState()
     )
+
+    fun addDonatur(
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.addDonatur(
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur,
+                asalAlamat = asalAlamat,
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.donatur_saved_message
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun deleteDonatur(id: String) {
+        if (id.isBlank() || !inFlightDeleteIds.add("donatur_$id")) return
+        viewModelScope.launch {
+            try {
+                repository.deleteDonatur(id)
+                    .onSuccess { _snackbarMessageRes.value = R.string.delete_success_synced }
+                    .onFailure { error ->
+                        _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menghapus data donatur.")
+                    }
+            } finally {
+                inFlightDeleteIds.remove("donatur_$id")
+            }
+        }
+    }
+
+    fun updateDonatur(
+        existing: DonaturEntity,
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateDonatur(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur,
+                asalAlamat = asalAlamat,
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
 
     fun verifySetoran(setoranId: String, verified: Boolean, catatan: String) {
         viewModelScope.launch {
@@ -257,6 +376,7 @@ class BendaharaViewModel(
         kategoriTerkait: String,
         targetDana: Long,
         catatan: String,
+        onError: (String) -> Unit = {},
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -269,7 +389,36 @@ class BendaharaViewModel(
                 _snackbarMessageRes.value = R.string.ben_anggaran_saved_message
                 onComplete()
             }.onFailure { error ->
-                _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menyimpan pos anggaran.")
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan pos anggaran.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateAnggaranPos(
+        existing: AnggaranPosEntity,
+        namaPos: String,
+        kategoriTerkait: String,
+        targetDana: Long,
+        catatan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateAnggaranPos(
+                existing = existing,
+                namaPos = namaPos,
+                kategoriTerkait = kategoriTerkait,
+                targetDana = targetDana,
+                catatan = catatan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui pos anggaran.")
+                _errorMessage.value = friendly
+                onError(friendly)
             }
         }
     }
@@ -425,6 +574,12 @@ fun formatLaporanWhatsAppText(
         appendLine("Sisa Saldo Pembangunan Saat Ini: ${formatRupiah(state.sisaSaldo)}")
         if (state.diTanganPetugas > 0L) {
             appendLine("Catatan: Dana di tangan petugas ${formatRupiah(state.diTanganPetugas)}")
+        }
+        if (state.diTanganSekretaris > 0L) {
+            appendLine("Catatan: Titipan donatur di Sekretaris ${formatRupiah(state.diTanganSekretaris)}")
+        }
+        if (state.diTanganPengurus > 0L) {
+            appendLine("Catatan: Titipan donatur di Pengurus ${formatRupiah(state.diTanganPengurus)}")
         }
     }.trim()
 }

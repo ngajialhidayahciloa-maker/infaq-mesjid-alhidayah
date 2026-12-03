@@ -12,11 +12,13 @@ import com.example.data.local.PengeluaranDao
 import com.example.data.local.PengeluaranEntity
 import com.example.data.local.SetoranDao
 import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_BENDAHARA_ID
+import com.example.data.remote.COLLECTOR_BENDAHARA_NAME
 import kotlinx.coroutines.flow.Flow
 
 class BendaharaRepository(
     infaqEntryDao: InfaqEntryDao,
-    donaturDao: DonaturDao,
+    private val donaturDao: DonaturDao,
     private val setoranDao: SetoranDao,
     pemasukanLainDao: PemasukanLainDao,
     pengeluaranDao: PengeluaranDao,
@@ -28,6 +30,49 @@ class BendaharaRepository(
     val pemasukanLainEntries: Flow<List<PemasukanLainEntity>> = pemasukanLainDao.observeAllPemasukanLain()
     val pengeluaranEntries: Flow<List<PengeluaranEntity>> = pengeluaranDao.observeAllPengeluaran()
     val anggaranPosList: Flow<List<AnggaranPosEntity>> = anggaranPosDao.observeAllAnggaranPos()
+
+    suspend fun addDonatur(
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String
+    ): Result<String> {
+        return donaturDao.insertDonatur(
+            DonaturEntity(
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur.trim(),
+                asalAlamat = asalAlamat.trim(),
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan.trim(),
+                petugasId = COLLECTOR_BENDAHARA_ID,
+                petugasNama = COLLECTOR_BENDAHARA_NAME
+            )
+        )
+    }
+
+    suspend fun updateDonatur(
+        existing: DonaturEntity,
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String
+    ): Result<Unit> {
+        return donaturDao.updateDonatur(
+            existing.copy(
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur.trim(),
+                asalAlamat = asalAlamat.trim(),
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan.trim()
+            )
+        )
+    }
+
+    suspend fun deleteDonatur(id: String): Result<Unit> {
+        return donaturDao.deleteDonaturById(id)
+    }
 
     suspend fun verifySetoran(
         setoranId: String,
@@ -50,6 +95,23 @@ class BendaharaRepository(
     ): Result<String> {
         return anggaranPosDao.insertAnggaranPos(
             AnggaranPosEntity(
+                namaPos = namaPos.trim(),
+                kategoriTerkait = kategoriTerkait.trim(),
+                targetDana = targetDana,
+                catatan = catatan.trim()
+            )
+        )
+    }
+
+    suspend fun updateAnggaranPos(
+        existing: AnggaranPosEntity,
+        namaPos: String,
+        kategoriTerkait: String,
+        targetDana: Long,
+        catatan: String
+    ): Result<Unit> {
+        return anggaranPosDao.updateAnggaranPos(
+            existing.copy(
                 namaPos = namaPos.trim(),
                 kategoriTerkait = kategoriTerkait.trim(),
                 targetDana = targetDana,

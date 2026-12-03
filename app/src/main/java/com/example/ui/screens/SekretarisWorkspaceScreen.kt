@@ -56,10 +56,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.DonaturEntity
+import com.example.data.local.PemasukanLainEntity
+import com.example.data.local.PengeluaranEntity
+import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_SEKRETARIS_NAME
 import com.example.ui.PemasukanFilter
+import com.example.ui.SekLpjSubView
 import com.example.ui.SekretarisMenuTab
 import com.example.ui.SekretarisViewModel
 import com.example.ui.components.SekretarisPinManagerDialog
+import com.example.ui.components.SetorBendaharaDialog
+import com.example.ui.screens.petugas.DonaturFormDialog
 import com.example.ui.screens.sekretaris.InputPemasukanLainDialog
 import com.example.ui.screens.sekretaris.InputPengeluaranDialog
 import com.example.ui.screens.sekretaris.SekretarisDasborTab
@@ -87,9 +95,24 @@ fun SekretarisWorkspaceScreen(
     val sekretarisErrorMessage by sekretarisViewModel.errorMessage.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(SekretarisMenuTab.DASBOR) }
+    var selectedLpjSubView by rememberSaveable { mutableStateOf(SekLpjSubView.BKU) }
     var selectedPemasukanFilter by rememberSaveable { mutableStateOf(PemasukanFilter.SEMUA) }
+    var showAddDonaturDialog by rememberSaveable { mutableStateOf(false) }
+    var editingDonatur by remember { mutableStateOf<DonaturEntity?>(null) }
+    var isSavingDonatur by rememberSaveable { mutableStateOf(false) }
+    var donaturErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSetorBendaharaDialog by rememberSaveable { mutableStateOf(false) }
+    var editingSetoran by remember { mutableStateOf<SetoranEntity?>(null) }
+    var isSavingSetoran by rememberSaveable { mutableStateOf(false) }
+    var setoranErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddPemasukanDialog by rememberSaveable { mutableStateOf(false) }
+    var editingPemasukanLain by remember { mutableStateOf<PemasukanLainEntity?>(null) }
+    var isSavingPemasukan by rememberSaveable { mutableStateOf(false) }
+    var pemasukanErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddPengeluaranDialog by rememberSaveable { mutableStateOf(false) }
+    var editingPengeluaran by remember { mutableStateOf<PengeluaranEntity?>(null) }
+    var isSavingPengeluaran by rememberSaveable { mutableStateOf(false) }
+    var pengeluaranErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -208,21 +231,29 @@ fun SekretarisWorkspaceScreen(
                 when (selectedTab) {
                     SekretarisMenuTab.DASBOR -> Unit
                     SekretarisMenuTab.PEMASUKAN -> {
-                        FloatingActionButton(
-                            onClick = { showAddPemasukanDialog = true },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("fab_add_pemasukan")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = stringResource(R.string.sek_pemasukan_add_fab_desc)
-                            )
+                        if (selectedPemasukanFilter != PemasukanFilter.DONATUR) {
+                            FloatingActionButton(
+                                onClick = {
+                                    pemasukanErrorMessage = null
+                                    showAddPemasukanDialog = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.testTag("fab_add_pemasukan")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.sek_pemasukan_add_fab_desc)
+                                )
+                            }
                         }
                     }
                     SekretarisMenuTab.PENGELUARAN -> {
                         FloatingActionButton(
-                            onClick = { showAddPengeluaranDialog = true },
+                            onClick = {
+                                pengeluaranErrorMessage = null
+                                showAddPengeluaranDialog = true
+                            },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.testTag("fab_add_pengeluaran")
@@ -276,7 +307,15 @@ fun SekretarisWorkspaceScreen(
                         SekretarisMenuTab.DASBOR -> {
                             SekretarisDasborTab(
                                 uiState = uiState,
-                                onOpenPinManager = { sekretarisViewModel.openPinManager() }
+                                onOpenPinManager = { sekretarisViewModel.openPinManager() },
+                                onAddDonatur = {
+                                    donaturErrorMessage = null
+                                    showAddDonaturDialog = true
+                                },
+                                onSetorKeBendahara = {
+                                    setoranErrorMessage = null
+                                    showSetorBendaharaDialog = true
+                                }
                             )
                         }
                         SekretarisMenuTab.PEMASUKAN -> {
@@ -284,7 +323,37 @@ fun SekretarisWorkspaceScreen(
                                 uiState = uiState,
                                 selectedFilter = selectedPemasukanFilter,
                                 onSelectFilter = { selectedPemasukanFilter = it },
-                                onDeletePemasukanLain = sekretarisViewModel::deletePemasukanLain
+                                onAddDonatur = {
+                                    donaturErrorMessage = null
+                                    showAddDonaturDialog = true
+                                },
+                                onAddPemasukanLain = {
+                                    pemasukanErrorMessage = null
+                                    showAddPemasukanDialog = true
+                                },
+                                onSetorKeBendahara = {
+                                    setoranErrorMessage = null
+                                    showSetorBendaharaDialog = true
+                                },
+                                onEditPemasukanLain = {
+                                    pemasukanErrorMessage = null
+                                    editingPemasukanLain = it
+                                },
+                                onEditDonatur = {
+                                    donaturErrorMessage = null
+                                    editingDonatur = it
+                                },
+                                onEditSetoran = {
+                                    setoranErrorMessage = null
+                                    editingSetoran = it
+                                },
+                                onDeletePemasukanLain = sekretarisViewModel::deletePemasukanLain,
+                                onDeleteDonatur = sekretarisViewModel::deleteDonatur,
+                                onDeleteSetoran = sekretarisViewModel::deleteSetoran,
+                                onOpenIuranKkPrint = {
+                                    selectedLpjSubView = SekLpjSubView.IURAN_KK
+                                    selectedTab = SekretarisMenuTab.LPJ
+                                }
                             )
                         }
                         SekretarisMenuTab.PENGELUARAN -> {
@@ -294,6 +363,10 @@ fun SekretarisWorkspaceScreen(
                                 pendingPengeluaranTotal = uiState.pendingPengeluaranTotal,
                                 pendingPengeluaranCount = uiState.pendingPengeluaranCount,
                                 sisaSaldo = uiState.sisaSaldo,
+                                onEditPengeluaran = {
+                                    pengeluaranErrorMessage = null
+                                    editingPengeluaran = it
+                                },
                                 onDeletePengeluaran = sekretarisViewModel::deletePengeluaran
                             )
                         }
@@ -304,7 +377,11 @@ fun SekretarisWorkspaceScreen(
                                 onSaveReportProfile = onSaveReportProfile,
                                 onSavedPdf = sekretarisViewModel::showLpjSavedMessage,
                                 onSavedKwitansiPdf = sekretarisViewModel::showKwitansiSavedMessage,
-                                onExportError = sekretarisViewModel::showLpjErrorMessage
+                                onExportError = sekretarisViewModel::showLpjErrorMessage,
+                                workspace = activeWorkspace,
+                                selectedSubView = selectedLpjSubView,
+                                onSelectSubView = { selectedLpjSubView = it },
+                                onSavedIuranKkPdf = sekretarisViewModel::showIuranKkSavedMessage
                             )
                         }
                     }
@@ -313,36 +390,232 @@ fun SekretarisWorkspaceScreen(
         }
     }
 
-    if (showAddPemasukanDialog) {
-        InputPemasukanLainDialog(
-            onDismiss = { showAddPemasukanDialog = false },
-            onSave = { tanggalMillis, sumber, jumlah, keterangan ->
-                sekretarisViewModel.addPemasukanLain(
-                    tanggalMillis = tanggalMillis,
-                    sumber = sumber,
-                    jumlah = jumlah,
-                    keterangan = keterangan
-                ) {
-                    showAddPemasukanDialog = false
+    if (showAddDonaturDialog || editingDonatur != null) {
+        val targetDonatur = editingDonatur
+        DonaturFormDialog(
+            initialDonatur = targetDonatur,
+            isSaving = isSavingDonatur,
+            errorMessage = donaturErrorMessage,
+            onDismiss = {
+                if (!isSavingDonatur) {
+                    showAddDonaturDialog = false
+                    editingDonatur = null
+                    donaturErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, namaDonatur, asalAlamat, jumlahDonasi, keterangan ->
+                if (isSavingDonatur) return@DonaturFormDialog
+                isSavingDonatur = true
+                donaturErrorMessage = null
+                if (targetDonatur != null) {
+                    sekretarisViewModel.updateDonatur(
+                        existing = targetDonatur,
+                        tanggalMillis = tanggalMillis,
+                        namaDonatur = namaDonatur,
+                        asalAlamat = asalAlamat,
+                        jumlahDonasi = jumlahDonasi,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingDonatur = false
+                            donaturErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingDonatur = false
+                            donaturErrorMessage = null
+                            editingDonatur = null
+                        }
+                    )
+                } else {
+                    sekretarisViewModel.addDonatur(
+                        tanggalMillis = tanggalMillis,
+                        namaDonatur = namaDonatur,
+                        asalAlamat = asalAlamat,
+                        jumlahDonasi = jumlahDonasi,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingDonatur = false
+                            donaturErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingDonatur = false
+                            donaturErrorMessage = null
+                            showAddDonaturDialog = false
+                        }
+                    )
                 }
             }
         )
     }
 
-    if (showAddPengeluaranDialog) {
+    if (showSetorBendaharaDialog || editingSetoran != null) {
+        val targetSetoran = editingSetoran
+        SetorBendaharaDialog(
+            depositorRoleName = COLLECTOR_SEKRETARIS_NAME,
+            remainingToDeposit = uiState.sekretarisCustody.kasDiTangan + (targetSetoran?.jumlahSetor ?: 0L),
+            initialSetoran = targetSetoran,
+            isSaving = isSavingSetoran,
+            errorMessage = setoranErrorMessage,
+            onDismiss = {
+                if (!isSavingSetoran) {
+                    showSetorBendaharaDialog = false
+                    editingSetoran = null
+                    setoranErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, penerimaSetor, jumlahSetor, ttdPenyetor, ttdPenerima ->
+                if (isSavingSetoran) return@SetorBendaharaDialog
+                isSavingSetoran = true
+                setoranErrorMessage = null
+                if (targetSetoran != null) {
+                    sekretarisViewModel.updateSetoran(
+                        existing = targetSetoran,
+                        tanggalMillis = tanggalMillis,
+                        penerimaSetor = penerimaSetor,
+                        jumlahSetor = jumlahSetor,
+                        tandaTanganPenyetor = ttdPenyetor,
+                        tandaTanganPenerima = ttdPenerima,
+                        onError = { err ->
+                            isSavingSetoran = false
+                            setoranErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingSetoran = false
+                            setoranErrorMessage = null
+                            editingSetoran = null
+                        }
+                    )
+                } else {
+                    sekretarisViewModel.addSetoran(
+                        tanggalMillis = tanggalMillis,
+                        penerimaSetor = penerimaSetor,
+                        jumlahSetor = jumlahSetor,
+                        tandaTanganPenyetor = ttdPenyetor,
+                        tandaTanganPenerima = ttdPenerima,
+                        onError = { err ->
+                            isSavingSetoran = false
+                            setoranErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingSetoran = false
+                            setoranErrorMessage = null
+                            showSetorBendaharaDialog = false
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    if (showAddPemasukanDialog || editingPemasukanLain != null) {
+        val targetPemasukan = editingPemasukanLain
+        InputPemasukanLainDialog(
+            initialItem = targetPemasukan,
+            isSaving = isSavingPemasukan,
+            errorMessage = pemasukanErrorMessage,
+            onDismiss = {
+                if (!isSavingPemasukan) {
+                    showAddPemasukanDialog = false
+                    editingPemasukanLain = null
+                    pemasukanErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, sumber, jumlah, keterangan ->
+                if (isSavingPemasukan) return@InputPemasukanLainDialog
+                isSavingPemasukan = true
+                pemasukanErrorMessage = null
+                if (targetPemasukan != null) {
+                    sekretarisViewModel.updatePemasukanLain(
+                        existing = targetPemasukan,
+                        tanggalMillis = tanggalMillis,
+                        sumber = sumber,
+                        jumlah = jumlah,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingPemasukan = false
+                            pemasukanErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingPemasukan = false
+                            pemasukanErrorMessage = null
+                            editingPemasukanLain = null
+                        }
+                    )
+                } else {
+                    sekretarisViewModel.addPemasukanLain(
+                        tanggalMillis = tanggalMillis,
+                        sumber = sumber,
+                        jumlah = jumlah,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingPemasukan = false
+                            pemasukanErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingPemasukan = false
+                            pemasukanErrorMessage = null
+                            showAddPemasukanDialog = false
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    if (showAddPengeluaranDialog || editingPengeluaran != null) {
+        val targetPengeluaran = editingPengeluaran
         InputPengeluaranDialog(
             currentSisaSaldo = uiState.sisaSaldo,
-            onDismiss = { showAddPengeluaranDialog = false },
-            onSave = { tanggalMillis, kategori, uraian, penerima, jumlah, keterangan ->
-                sekretarisViewModel.addPengeluaran(
-                    tanggalMillis = tanggalMillis,
-                    kategori = kategori,
-                    uraian = uraian,
-                    penerima = penerima,
-                    jumlah = jumlah,
-                    keterangan = keterangan
-                ) {
+            initialItem = targetPengeluaran,
+            isSaving = isSavingPengeluaran,
+            errorMessage = pengeluaranErrorMessage,
+            onDismiss = {
+                if (!isSavingPengeluaran) {
                     showAddPengeluaranDialog = false
+                    editingPengeluaran = null
+                    pengeluaranErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, kategori, uraian, penerima, jumlah, keterangan ->
+                if (isSavingPengeluaran) return@InputPengeluaranDialog
+                isSavingPengeluaran = true
+                pengeluaranErrorMessage = null
+                if (targetPengeluaran != null) {
+                    sekretarisViewModel.updatePengeluaran(
+                        existing = targetPengeluaran,
+                        tanggalMillis = tanggalMillis,
+                        kategori = kategori,
+                        uraian = uraian,
+                        penerima = penerima,
+                        jumlah = jumlah,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingPengeluaran = false
+                            pengeluaranErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingPengeluaran = false
+                            pengeluaranErrorMessage = null
+                            editingPengeluaran = null
+                        }
+                    )
+                } else {
+                    sekretarisViewModel.addPengeluaran(
+                        tanggalMillis = tanggalMillis,
+                        kategori = kategori,
+                        uraian = uraian,
+                        penerima = penerima,
+                        jumlah = jumlah,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingPengeluaran = false
+                            pengeluaranErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingPengeluaran = false
+                            pengeluaranErrorMessage = null
+                            showAddPengeluaranDialog = false
+                        }
+                    )
                 }
             }
         )

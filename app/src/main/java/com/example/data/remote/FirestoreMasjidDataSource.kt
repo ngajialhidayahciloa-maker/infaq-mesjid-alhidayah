@@ -70,21 +70,27 @@ class FirestoreMasjidDataSource(
     }
 
     private suspend fun resolveMemberUids(uid: String): List<String> {
+        val providerUids = memberUidsProvider().filter { it.isNotBlank() }
+        if (providerUids.isNotEmpty() && uid in providerUids) {
+            return providerUids
+        }
         val remoteMembers = try {
             val snap = try {
-                masjidRef.get(Source.SERVER).await()
+                kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                    masjidRef.get().await()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                masjidRef.get().await()
+                null
             }
-            (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }
+            (snap?.get("memberUids") as? List<*>)?.mapNotNull { it as? String }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
-        val candidates = remoteMembers ?: memberUidsProvider()
+        val candidates = remoteMembers?.takeIf { it.isNotEmpty() } ?: providerUids
         return if (uid in candidates) candidates else (candidates + uid).distinct()
     }
 
@@ -140,6 +146,8 @@ class FirestoreMasjidDataSource(
                 "memberUids" to memberUids,
                 "namaKk" to kk.namaKk.trim().take(100),
                 "rt" to kk.rt.trim().take(20),
+                "petugasId" to normalizeOfficerId(kk.petugasId),
+                "petugasNama" to kk.petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }.take(60),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -149,6 +157,58 @@ class FirestoreMasjidDataSource(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateKk(
+        id: String,
+        namaKk: String,
+        rt: String,
+        petugasId: String,
+        petugasNama: String
+    ): Result<Unit> {
+        val docRef = masjidRef.collection("kk_list").document(id)
+        return try {
+            requireUserId()
+            require(id.isNotBlank()) { "ID KK tidak valid." }
+            val updates = mapOf<String, Any>(
+                "namaKk" to namaKk.trim().take(100),
+                "rt" to rt.trim().take(20),
+                "petugasId" to normalizeOfficerId(petugasId),
+                "petugasNama" to petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }.take(60),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateKkOfficer(
+        id: String,
+        petugasId: String,
+        petugasNama: String
+    ): Result<Unit> {
+        val docRef = masjidRef.collection("kk_list").document(id)
+        return try {
+            requireUserId()
+            require(id.isNotBlank()) { "ID KK tidak valid." }
+            val updates = mapOf<String, Any>(
+                "petugasId" to normalizeOfficerId(petugasId),
+                "petugasNama" to petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }.take(60),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }
@@ -298,6 +358,154 @@ class FirestoreMasjidDataSource(
         }
     }
 
+    override suspend fun updateEntryWithSlots(
+        entry: InfaqEntryEntity,
+        slots: List<InfaqWeekSlotEntity>
+    ): Result<InfaqInsertOutcome> {
+        val entryId = entry.id
+        val entryRef = masjidRef.collection("infaq_entries").document(entryId)
+        return try {
+            val uid = requireUserId()
+            require(entryId.isNotBlank()) { "ID infaq tidak valid." }
+
+            val entrySnapPre = try {
+                entryRef.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                entryRef.get().await()
+            }
+
+            val slotsSnapPre = try {
+                masjidRef.collection("infaq_week_slots")
+                    .whereArrayContains("memberUids", uid)
+                    .get(Source.SERVER)
+                    .await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                masjidRef.collection("infaq_week_slots")
+                    .whereArrayContains("memberUids", uid)
+                    .get()
+                    .await()
+            }
+
+            val matchingSlotRefs = slotsSnapPre.documents
+                .filter { it.getString("entryId") == entryId }
+                .map { it.reference }
+
+            val deterministicOldSlotRefs = if (entrySnapPre.exists()) {
+                val oldKkId = entrySnapPre.getString("kkId").orEmpty()
+                val oldTahun = (entrySnapPre.getLong("tahun") ?: 0L).toInt()
+                val oldBulan = (entrySnapPre.getLong("bulan") ?: 0L).toInt()
+                val oldMingguKe = (entrySnapPre.getLong("mingguKe") ?: 0L).toInt()
+                val oldJumlahMinggu = (entrySnapPre.getLong("jumlahMinggu") ?: 0L).toInt()
+                if (oldKkId.isNotBlank() && oldTahun >= 2020 && oldBulan in 1..12 && oldMingguKe in 1..5 && oldJumlahMinggu in 1..260) {
+                    computeCoveredWeeks(
+                        startYear = oldTahun,
+                        startMonth = oldBulan,
+                        startWeek = oldMingguKe,
+                        weekCount = oldJumlahMinggu
+                    ).map { period ->
+                        val slotDocId = "${oldKkId}_${period.tahun}_${period.bulan}_${period.mingguKe}"
+                        masjidRef.collection("infaq_week_slots").document(slotDocId)
+                    }
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+            val allOldSlotRefs = (matchingSlotRefs + deterministicOldSlotRefs).distinctBy { it.path }
+
+            val newSlotRefs = slots.map { slot ->
+                val slotDocId = "${slot.kkId}_${slot.tahun}_${slot.bulan}_${slot.mingguKe}"
+                slot to masjidRef.collection("infaq_week_slots").document(slotDocId)
+            }
+
+            val outcome = db.runTransaction { transaction ->
+                val masjidSnap = transaction.get(masjidRef)
+                val serverMembers = (masjidSnap.get("memberUids") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.takeIf { uid in it }
+                    ?: memberUidsProvider().let { if (uid in it) it else (it + uid).distinct() }
+
+                val currentEntrySnap = transaction.get(entryRef)
+                if (!currentEntrySnap.exists()) {
+                    throw IllegalStateException("Data infaq yang akan diubah sudah tidak ditemukan.")
+                }
+
+                val slotSnaps = newSlotRefs.map { (slot, slotRef) ->
+                    Triple(slot, slotRef, transaction.get(slotRef))
+                }
+
+                val conflictingWeeks = mutableListOf<WeekPeriod>()
+                for ((slot, _, slotSnap) in slotSnaps) {
+                    if (slotSnap.exists() && slotSnap.getString("entryId") != entryId) {
+                        conflictingWeeks.add(
+                            WeekPeriod(
+                                tahun = slot.tahun,
+                                bulan = slot.bulan,
+                                mingguKe = slot.mingguKe
+                            )
+                        )
+                    }
+                }
+                if (conflictingWeeks.isNotEmpty()) {
+                    return@runTransaction InfaqInsertOutcome.SlotConflict(conflictingWeeks)
+                }
+
+                val newSlotPaths = newSlotRefs.map { it.second.path }.toSet()
+                allOldSlotRefs
+                    .filterNot { it.path in newSlotPaths }
+                    .forEach { transaction.delete(it) }
+
+                val entryUpdates = mapOf<String, Any>(
+                    "kkId" to entry.kkId,
+                    "namaKk" to entry.namaKk.trim().take(100),
+                    "rt" to entry.rt.trim().take(20),
+                    "mingguKe" to entry.mingguKe,
+                    "bulan" to entry.bulan,
+                    "tahun" to entry.tahun,
+                    "jumlahMinggu" to entry.jumlahMinggu,
+                    "keteranganPeriode" to entry.keteranganPeriode.trim().take(200),
+                    "jumlahSetor" to entry.jumlahSetor,
+                    "petugasId" to normalizeOfficerId(entry.petugasId),
+                    "petugasNama" to entry.petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }.take(60),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                transaction.update(entryRef, entryUpdates)
+
+                for ((slot, slotRef, slotSnap) in slotSnaps) {
+                    if (!slotSnap.exists()) {
+                        val slotPayload = mapOf(
+                            "masjidId" to masjidId,
+                            "createdByUid" to uid,
+                            "memberUids" to serverMembers,
+                            "entryId" to entryId,
+                            "kkId" to slot.kkId,
+                            "tahun" to slot.tahun,
+                            "bulan" to slot.bulan,
+                            "mingguKe" to slot.mingguKe,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        transaction.set(slotRef, slotPayload)
+                    }
+                }
+
+                InfaqInsertOutcome.Inserted(entryId)
+            }.await()
+
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, entryRef.path)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun deleteEntryById(id: String): Result<Unit> {
         val entryRef = masjidRef.collection("infaq_entries").document(id)
         return try {
@@ -390,7 +598,7 @@ class FirestoreMasjidDataSource(
                 "asalAlamat" to donatur.asalAlamat.trim().take(150),
                 "jumlahDonasi" to donatur.jumlahDonasi,
                 "keterangan" to donatur.keterangan.trim().take(300),
-                "petugasId" to normalizeOfficerId(donatur.petugasId),
+                "petugasId" to normalizeDonaturCollectorId(donatur.petugasId),
                 "petugasNama" to donatur.petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }.take(60),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -401,6 +609,29 @@ class FirestoreMasjidDataSource(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateDonatur(donatur: DonaturEntity): Result<Unit> {
+        val docRef = masjidRef.collection("donatur_entries").document(donatur.id)
+        return try {
+            requireUserId()
+            require(donatur.id.isNotBlank()) { "ID donatur tidak valid." }
+            val updates = mapOf<String, Any>(
+                "tanggalMillis" to donatur.tanggalMillis,
+                "namaDonatur" to donatur.namaDonatur.trim().take(100),
+                "asalAlamat" to donatur.asalAlamat.trim().take(150),
+                "jumlahDonasi" to donatur.jumlahDonasi,
+                "keterangan" to donatur.keterangan.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }
@@ -441,7 +672,7 @@ class FirestoreMasjidDataSource(
                 "tanggalMillis" to setoran.tanggalMillis,
                 "penerimaSetor" to setoran.penerimaSetor.trim().take(80),
                 "jumlahSetor" to setoran.jumlahSetor,
-                "petugasId" to normalizeOfficerId(setoran.petugasId),
+                "petugasId" to normalizeDonaturCollectorId(setoran.petugasId),
                 "petugasNama" to setoran.petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }.take(60),
                 "tandaTanganPenyetor" to setoran.tandaTanganPenyetor.take(20000),
                 "tandaTanganPenerima" to setoran.tandaTanganPenerima.take(20000),
@@ -456,6 +687,29 @@ class FirestoreMasjidDataSource(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateSetoran(setoran: SetoranEntity): Result<Unit> {
+        val docRef = masjidRef.collection("setoran_entries").document(setoran.id)
+        return try {
+            requireUserId()
+            require(setoran.id.isNotBlank()) { "ID setoran tidak valid." }
+            val updates = mapOf<String, Any>(
+                "tanggalMillis" to setoran.tanggalMillis,
+                "penerimaSetor" to setoran.penerimaSetor.trim().take(80),
+                "jumlahSetor" to setoran.jumlahSetor,
+                "tandaTanganPenyetor" to setoran.tandaTanganPenyetor.take(20000),
+                "tandaTanganPenerima" to setoran.tandaTanganPenerima.take(20000),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }
@@ -536,6 +790,28 @@ class FirestoreMasjidDataSource(
         }
     }
 
+    override suspend fun updatePemasukanLain(item: PemasukanLainEntity): Result<Unit> {
+        val docRef = masjidRef.collection("pemasukan_lain").document(item.id)
+        return try {
+            requireUserId()
+            require(item.id.isNotBlank()) { "ID pemasukan tidak valid." }
+            val updates = mapOf<String, Any>(
+                "tanggalMillis" to item.tanggalMillis,
+                "sumber" to item.sumber.trim().take(120),
+                "jumlah" to item.jumlah,
+                "keterangan" to item.keterangan.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun deletePemasukanLainById(id: String): Result<Unit> {
         val docRef = masjidRef.collection("pemasukan_lain").document(id)
         return try {
@@ -586,6 +862,33 @@ class FirestoreMasjidDataSource(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updatePengeluaran(item: PengeluaranEntity): Result<Unit> {
+        val docRef = masjidRef.collection("pengeluaran_entries").document(item.id)
+        return try {
+            requireUserId()
+            require(item.id.isNotBlank()) { "ID pengeluaran tidak valid." }
+            val updates = mapOf<String, Any>(
+                "tanggalMillis" to item.tanggalMillis,
+                "kategori" to item.kategori.trim().take(60),
+                "uraian" to item.uraian.trim().take(200),
+                "penerima" to item.penerima.trim().take(100),
+                "jumlah" to item.jumlah,
+                "keterangan" to item.keterangan.trim().take(300),
+                "statusPersetujuan" to STATUS_PENGELUARAN_MENUNGGU,
+                "disetujuiAtMillis" to FieldValue.delete(),
+                "catatanKetua" to "",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }
@@ -659,6 +962,28 @@ class FirestoreMasjidDataSource(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateAnggaranPos(item: AnggaranPosEntity): Result<Unit> {
+        val docRef = masjidRef.collection("anggaran_pos").document(item.id)
+        return try {
+            requireUserId()
+            require(item.id.isNotBlank()) { "ID pos anggaran tidak valid." }
+            val updates = mapOf<String, Any>(
+                "namaPos" to item.namaPos.trim().take(120),
+                "kategoriTerkait" to item.kategoriTerkait.trim().take(60),
+                "targetDana" to item.targetDana,
+                "catatan" to item.catatan.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }

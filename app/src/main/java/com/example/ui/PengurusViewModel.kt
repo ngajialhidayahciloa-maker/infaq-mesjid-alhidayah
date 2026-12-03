@@ -18,12 +18,23 @@ import com.example.data.local.STATUS_PENGELUARAN_DISETUJUI
 import com.example.data.local.STATUS_PENGELUARAN_DITOLAK
 import com.example.data.local.STATUS_PENGELUARAN_MENUNGGU
 import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_BENDAHARA_ID
+import com.example.data.remote.COLLECTOR_PENGURUS_ID
+import com.example.data.remote.COLLECTOR_PENGURUS_NAME
+import com.example.data.remote.COLLECTOR_SEKRETARIS_ID
+import com.example.data.remote.COLLECTOR_SEKRETARIS_NAME
 import com.example.data.remote.DEFAULT_SYNCED_KETUA_PIN
+import com.example.data.remote.DonaturDepositStatus
 import com.example.data.remote.MasjidWorkspace
 import com.example.data.remote.OfficerCustodySummary
+import com.example.data.remote.RoleCustodySummary
 import com.example.data.remote.computeOfficerCustodySummaries
+import com.example.data.remote.computeRoleDepositSummary
 import com.example.data.remote.extractFirestoreException
 import com.example.data.remote.friendlyFirestoreMessage
+import com.example.data.remote.isOfficerCollectorId
+import com.example.data.remote.normalizeDonaturCollectorId
+import com.example.data.remote.resolveDonaturDepositStatusMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,7 +88,13 @@ data class PengurusTimelineItem(
     val amount: Long,
     val isIncome: Boolean,
     val isNeutralSetoran: Boolean = false,
-    val timestampMillis: Long
+    val timestampMillis: Long,
+    val editDonaturEntity: DonaturEntity? = null,
+    val deleteDonaturId: String? = null,
+    val donaturDepositStatus: DonaturDepositStatus? = null,
+    val setoranEntity: SetoranEntity? = null,
+    val editSetoranEntity: SetoranEntity? = null,
+    val deleteSetoranId: String? = null
 )
 
 data class PengurusUiState(
@@ -101,12 +118,32 @@ data class PengurusUiState(
     val pengeluaranEntries: List<PengeluaranEntity> = emptyList(),
     val sisaSaldo: Long = 0L,
     val diTanganPetugas: Long = 0L,
+    val diTanganSekretaris: Long = 0L,
+    val diTanganPengurus: Long = 0L,
     val menungguVerifikasiBendahara: Long = 0L,
     val sudahSahDiBendahara: Long = 0L,
     val kasTerverifikasiDiBendahara: Long = 0L,
     val totalTargetAnggaran: Long = 0L,
     val jumlahPosAnggaran: Int = 0,
     val officerCustodySummaries: List<OfficerCustodySummary> = emptyList(),
+    val sekretarisCustody: RoleCustodySummary = RoleCustodySummary(
+        collectorId = COLLECTOR_SEKRETARIS_ID,
+        collectorName = COLLECTOR_SEKRETARIS_NAME,
+        totalTerkumpul = 0L,
+        totalDisetor = 0L,
+        totalTerverifikasi = 0L,
+        menungguVerifikasi = 0L,
+        kasDiTangan = 0L
+    ),
+    val pengurusCustody: RoleCustodySummary = RoleCustodySummary(
+        collectorId = COLLECTOR_PENGURUS_ID,
+        collectorName = COLLECTOR_PENGURUS_NAME,
+        totalTerkumpul = 0L,
+        totalDisetor = 0L,
+        totalTerverifikasi = 0L,
+        menungguVerifikasi = 0L,
+        kasDiTangan = 0L
+    ),
     val timelineItems: List<PengurusTimelineItem> = emptyList()
 ) {
     val partisipasiBulanIniFraction: Float
@@ -140,6 +177,8 @@ class PengurusViewModel(
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage
+
+    private val inFlightDeleteIds = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
@@ -267,6 +306,148 @@ class PengurusViewModel(
         }
     }
 
+    fun addDonatur(
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.addDonatur(
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur,
+                asalAlamat = asalAlamat,
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.donatur_saved_message
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateDonatur(
+        existing: DonaturEntity,
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateDonatur(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur,
+                asalAlamat = asalAlamat,
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun deleteDonatur(id: String) {
+        if (id.isBlank() || !inFlightDeleteIds.add("donatur_$id")) return
+        viewModelScope.launch {
+            try {
+                repository.deleteDonatur(id)
+                    .onSuccess { _snackbarMessageRes.value = R.string.delete_success_synced }
+                    .onFailure { error ->
+                        _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menghapus data donatur.")
+                    }
+            } finally {
+                inFlightDeleteIds.remove("donatur_$id")
+            }
+        }
+    }
+
+    fun addSetoran(
+        tanggalMillis: Long,
+        penerimaSetor: String,
+        jumlahSetor: Long,
+        tandaTanganPenyetor: String,
+        tandaTanganPenerima: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.addSetoran(
+                tanggalMillis = tanggalMillis,
+                penerimaSetor = penerimaSetor,
+                jumlahSetor = jumlahSetor,
+                tandaTanganPenyetor = tandaTanganPenyetor,
+                tandaTanganPenerima = tandaTanganPenerima
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.setoran_saved_message
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan bukti setoran.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateSetoran(
+        existing: SetoranEntity,
+        tanggalMillis: Long,
+        penerimaSetor: String,
+        jumlahSetor: Long,
+        tandaTanganPenyetor: String,
+        tandaTanganPenerima: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateSetoran(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                penerimaSetor = penerimaSetor,
+                jumlahSetor = jumlahSetor,
+                tandaTanganPenyetor = tandaTanganPenyetor,
+                tandaTanganPenerima = tandaTanganPenerima
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui bukti setoran.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun deleteSetoran(id: String) {
+        if (id.isBlank() || !inFlightDeleteIds.add("setoran_$id")) return
+        viewModelScope.launch {
+            try {
+                repository.deleteSetoran(id)
+                    .onSuccess { _snackbarMessageRes.value = R.string.delete_success_synced }
+                    .onFailure { error ->
+                        _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menghapus data setoran.")
+                    }
+            } finally {
+                inFlightDeleteIds.remove("setoran_$id")
+            }
+        }
+    }
+
     fun approvePengeluaran(id: String, catatan: String) {
         viewModelScope.launch {
             repository.approvePengeluaran(id = id, catatan = catatan)
@@ -365,11 +546,40 @@ fun buildPengurusUiState(
     val pendingPengeluaranTotal = pendingPengeluaran.sumOf { it.jumlah }
     val sisaSaldo = totalDanaTerkumpul - totalPengeluaran
 
-    val sudahDisetorPetugas = setoranHistory.sumOf { it.jumlahSetor }
+    val officerDonaturTotal = donaturEntries
+        .filter { isOfficerCollectorId(it.petugasId) }
+        .sumOf { it.jumlahDonasi }
+    val bendaharaDirectDonaturTotal = donaturEntries
+        .filter { normalizeDonaturCollectorId(it.petugasId) == COLLECTOR_BENDAHARA_ID }
+        .sumOf { it.jumlahDonasi }
+    val officerSetoranTotal = setoranHistory
+        .filter { isOfficerCollectorId(it.petugasId) }
+        .sumOf { it.jumlahSetor }
+    val semuaSetoranTotal = setoranHistory.sumOf { it.jumlahSetor }
     val sudahSahDiBendahara = setoranHistory.filter { it.verifiedByBendahara }.sumOf { it.jumlahSetor }
-    val menungguVerifikasi = (sudahDisetorPetugas - sudahSahDiBendahara).coerceAtLeast(0L)
-    val diTanganPetugas = ((totalInfaqKk + totalDonatur) - sudahDisetorPetugas).coerceAtLeast(0L)
-    val kasTerverifikasi = (sudahSahDiBendahara + totalPemasukanLain) - totalPengeluaran
+    val menungguVerifikasi = (semuaSetoranTotal - sudahSahDiBendahara).coerceAtLeast(0L)
+    val diTanganPetugas = ((totalInfaqKk + officerDonaturTotal) - officerSetoranTotal).coerceAtLeast(0L)
+
+    val sekretarisCustody = computeRoleDepositSummary(
+        collectorId = COLLECTOR_SEKRETARIS_ID,
+        collectorName = COLLECTOR_SEKRETARIS_NAME,
+        donaturEntries = donaturEntries,
+        setoranHistory = setoranHistory
+    )
+    val pengurusCustody = computeRoleDepositSummary(
+        collectorId = COLLECTOR_PENGURUS_ID,
+        collectorName = COLLECTOR_PENGURUS_NAME,
+        donaturEntries = donaturEntries,
+        setoranHistory = setoranHistory
+    )
+    val diTanganSekretaris = sekretarisCustody.kasDiTangan
+    val diTanganPengurus = pengurusCustody.kasDiTangan
+    val kasTerverifikasi = sudahSahDiBendahara + totalPemasukanLain + bendaharaDirectDonaturTotal
+    val donaturStatuses = resolveDonaturDepositStatusMap(
+        infaqEntries = infaqEntries,
+        donaturEntries = donaturEntries,
+        setoranHistory = setoranHistory
+    )
 
     val currentMonthSlotsByKk = paidWeekSlots
         .filter { it.tahun == currentYear && it.bulan == currentMonth }
@@ -407,7 +617,10 @@ fun buildPengurusUiState(
                     badgeLabel = "Donatur",
                     amount = entry.jumlahDonasi,
                     isIncome = true,
-                    timestampMillis = entry.tanggalMillis
+                    timestampMillis = entry.tanggalMillis,
+                    editDonaturEntity = if (entry.petugasId == COLLECTOR_PENGURUS_ID) entry else null,
+                    deleteDonaturId = if (entry.petugasId == COLLECTOR_PENGURUS_ID) entry.id else null,
+                    donaturDepositStatus = donaturStatuses[entry.id]
                 )
             )
         }
@@ -453,17 +666,21 @@ fun buildPengurusUiState(
             } else {
                 "Menunggu verifikasi Bendahara"
             }
+            val canMutatePengurusSetoran = entry.petugasId == COLLECTOR_PENGURUS_ID && !entry.verifiedByBendahara
             add(
                 PengurusTimelineItem(
                     uniqueKey = "setor_${entry.id}",
                     filterCategory = PengurusHistoryFilter.SETORAN_PETUGAS,
                     title = "${entry.petugasNama} → ${entry.penerimaSetor}",
                     subtitle = verifText,
-                    badgeLabel = "Setoran Petugas",
+                    badgeLabel = "Setoran Kas",
                     amount = entry.jumlahSetor,
                     isIncome = false,
                     isNeutralSetoran = true,
-                    timestampMillis = entry.tanggalMillis
+                    timestampMillis = entry.tanggalMillis,
+                    setoranEntity = entry,
+                    editSetoranEntity = if (canMutatePengurusSetoran) entry else null,
+                    deleteSetoranId = if (canMutatePengurusSetoran) entry.id else null
                 )
             )
         }
@@ -497,12 +714,16 @@ fun buildPengurusUiState(
         pengeluaranEntries = pengeluaranEntries,
         sisaSaldo = sisaSaldo,
         diTanganPetugas = diTanganPetugas,
+        diTanganSekretaris = diTanganSekretaris,
+        diTanganPengurus = diTanganPengurus,
         menungguVerifikasiBendahara = menungguVerifikasi,
         sudahSahDiBendahara = sudahSahDiBendahara,
         kasTerverifikasiDiBendahara = kasTerverifikasi,
         totalTargetAnggaran = anggaranPosList.sumOf { it.targetDana },
         jumlahPosAnggaran = anggaranPosList.size,
         officerCustodySummaries = officerSummaries,
+        sekretarisCustody = sekretarisCustody,
+        pengurusCustody = pengurusCustody,
         timelineItems = timeline
     )
 }

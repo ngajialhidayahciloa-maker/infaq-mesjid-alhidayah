@@ -434,7 +434,7 @@ fun buildLpjPdfDocument(
     // =========================================================================
     if (includeKwitansi && report.kwitansiList.isNotEmpty()) {
         startNewPage()
-        canvas.drawText("LAMPIRAN KWITANSI OTOMATIS (${report.kwitansiList.size} BUKTI TRANSAKSI)", MARGIN_LEFT, cursorY, paintSection)
+        canvas.drawText("LAMPIRAN KWITANSI PENGELUARAN / BKK (${report.kwitansiList.size} BUKTI TRANSAKSI)", MARGIN_LEFT, cursorY, paintSection)
         cursorY += 12f
 
         val slipHeight = 326f

@@ -54,12 +54,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.DonaturEntity
+import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_PENGURUS_NAME
 import com.example.ui.PengurusHistoryFilter
 import com.example.ui.PengurusMenuTab
 import com.example.ui.PengurusViewModel
+import com.example.ui.components.SetorBendaharaDialog
 import com.example.ui.screens.pengurus.PengurusPersetujuanTab
 import com.example.ui.screens.pengurus.PengurusRingkasanTab
 import com.example.ui.screens.pengurus.PengurusRiwayatTab
+import com.example.ui.screens.petugas.DonaturFormDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +85,14 @@ fun PengurusWorkspaceScreen(
 
     var selectedTab by rememberSaveable { mutableStateOf(PengurusMenuTab.RINGKASAN) }
     var selectedHistoryFilter by rememberSaveable { mutableStateOf(PengurusHistoryFilter.SEMUA) }
+    var showAddDonaturDialog by rememberSaveable { mutableStateOf(false) }
+    var editingDonatur by remember { mutableStateOf<DonaturEntity?>(null) }
+    var isSavingDonatur by rememberSaveable { mutableStateOf(false) }
+    var donaturErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSetorBendaharaDialog by rememberSaveable { mutableStateOf(false) }
+    var editingSetoran by remember { mutableStateOf<SetoranEntity?>(null) }
+    var isSavingSetoran by rememberSaveable { mutableStateOf(false) }
+    var setoranErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -227,13 +240,37 @@ fun PengurusWorkspaceScreen(
                 ) {
                     when (selectedTab) {
                         PengurusMenuTab.RINGKASAN -> {
-                            PengurusRingkasanTab(uiState = uiState)
+                            PengurusRingkasanTab(
+                                uiState = uiState,
+                                onAddDonatur = {
+                                    donaturErrorMessage = null
+                                    showAddDonaturDialog = true
+                                },
+                                onSetorKeBendahara = {
+                                    setoranErrorMessage = null
+                                    showSetorBendaharaDialog = true
+                                }
+                            )
                         }
                         PengurusMenuTab.RIWAYAT -> {
                             PengurusRiwayatTab(
                                 uiState = uiState,
                                 selectedFilter = selectedHistoryFilter,
-                                onSelectFilter = { selectedHistoryFilter = it }
+                                onSelectFilter = { selectedHistoryFilter = it },
+                                onSetorKeBendahara = {
+                                    setoranErrorMessage = null
+                                    showSetorBendaharaDialog = true
+                                },
+                                onEditDonatur = {
+                                    donaturErrorMessage = null
+                                    editingDonatur = it
+                                },
+                                onEditSetoran = {
+                                    setoranErrorMessage = null
+                                    editingSetoran = it
+                                },
+                                onDeleteDonatur = pengurusViewModel::deleteDonatur,
+                                onDeleteSetoran = pengurusViewModel::deleteSetoran
                             )
                         }
                         PengurusMenuTab.PERSETUJUAN -> {
@@ -253,6 +290,122 @@ fun PengurusWorkspaceScreen(
                 }
             }
         }
+    }
+
+    if (showAddDonaturDialog || editingDonatur != null) {
+        val targetDonatur = editingDonatur
+        DonaturFormDialog(
+            initialDonatur = targetDonatur,
+            isSaving = isSavingDonatur,
+            errorMessage = donaturErrorMessage,
+            onDismiss = {
+                if (!isSavingDonatur) {
+                    showAddDonaturDialog = false
+                    editingDonatur = null
+                    donaturErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, namaDonatur, asalAlamat, jumlahDonasi, keterangan ->
+                if (isSavingDonatur) return@DonaturFormDialog
+                isSavingDonatur = true
+                donaturErrorMessage = null
+                if (targetDonatur != null) {
+                    pengurusViewModel.updateDonatur(
+                        existing = targetDonatur,
+                        tanggalMillis = tanggalMillis,
+                        namaDonatur = namaDonatur,
+                        asalAlamat = asalAlamat,
+                        jumlahDonasi = jumlahDonasi,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingDonatur = false
+                            donaturErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingDonatur = false
+                            donaturErrorMessage = null
+                            editingDonatur = null
+                        }
+                    )
+                } else {
+                    pengurusViewModel.addDonatur(
+                        tanggalMillis = tanggalMillis,
+                        namaDonatur = namaDonatur,
+                        asalAlamat = asalAlamat,
+                        jumlahDonasi = jumlahDonasi,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingDonatur = false
+                            donaturErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingDonatur = false
+                            donaturErrorMessage = null
+                            showAddDonaturDialog = false
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    if (showSetorBendaharaDialog || editingSetoran != null) {
+        val targetSetoran = editingSetoran
+        SetorBendaharaDialog(
+            depositorRoleName = COLLECTOR_PENGURUS_NAME,
+            remainingToDeposit = uiState.pengurusCustody.kasDiTangan + (targetSetoran?.jumlahSetor ?: 0L),
+            initialSetoran = targetSetoran,
+            isSaving = isSavingSetoran,
+            errorMessage = setoranErrorMessage,
+            onDismiss = {
+                if (!isSavingSetoran) {
+                    showSetorBendaharaDialog = false
+                    editingSetoran = null
+                    setoranErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, penerimaSetor, jumlahSetor, ttdPenyetor, ttdPenerima ->
+                if (isSavingSetoran) return@SetorBendaharaDialog
+                isSavingSetoran = true
+                setoranErrorMessage = null
+                if (targetSetoran != null) {
+                    pengurusViewModel.updateSetoran(
+                        existing = targetSetoran,
+                        tanggalMillis = tanggalMillis,
+                        penerimaSetor = penerimaSetor,
+                        jumlahSetor = jumlahSetor,
+                        tandaTanganPenyetor = ttdPenyetor,
+                        tandaTanganPenerima = ttdPenerima,
+                        onError = { err ->
+                            isSavingSetoran = false
+                            setoranErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingSetoran = false
+                            setoranErrorMessage = null
+                            editingSetoran = null
+                        }
+                    )
+                } else {
+                    pengurusViewModel.addSetoran(
+                        tanggalMillis = tanggalMillis,
+                        penerimaSetor = penerimaSetor,
+                        jumlahSetor = jumlahSetor,
+                        tandaTanganPenyetor = ttdPenyetor,
+                        tandaTanganPenerima = ttdPenerima,
+                        onError = { err ->
+                            isSavingSetoran = false
+                            setoranErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingSetoran = false
+                            setoranErrorMessage = null
+                            showSetorBendaharaDialog = false
+                        }
+                    )
+                }
+            }
+        )
     }
 }
 

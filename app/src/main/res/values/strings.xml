@@ -73,7 +73,7 @@
     <string name="infaq_empty_title">Belum Ada Data Infaq</string>
     <string name="infaq_empty_body">Tekan tombol + di kanan bawah untuk mulai mencatat setoran infaq mingguan dari warga (KK).</string>
     <string name="infaq_form_title">Input Data Infaq</string>
-    <string name="infaq_rate_banner">Tarif Rp 20.000/minggu • Minggu yang sudah terbayar otomatis terkunci</string>
+    <string name="infaq_rate_banner">Acuan Rp 20.000/minggu • Nominal bebas (misal Rp 22.000 atau Rp 25.000) tetap tercatat utuh</string>
     <string name="infaq_kk_search_label">Cari Nama KK</string>
     <string name="infaq_kk_search_placeholder">Ketik nama kepala keluarga...</string>
     <string name="infaq_kk_not_found">Nama KK belum ditemukan. Tambahkan dulu di menu Input KK.</string>
@@ -82,14 +82,15 @@
     <string name="infaq_month_all_locked">Semua minggu pada bulan ini sudah terbayar dan terkunci.</string>
     <string name="infaq_month_label">Bulan</string>
     <string name="infaq_year_label">Tahun</string>
-    <string name="infaq_preset_label">Pilih Paket atau Isi Nominal</string>
     <string name="infaq_amount_label">Jumlah Setor (Rp)</string>
+    <string name="infaq_amount_auto_hint">Isi nominal berapa saja yang diterima (mis. 20.000, 22.000, atau 25.000)</string>
     <string name="infaq_save_button">Simpan Data Infaq</string>
     <string name="infaq_error_kk_required">Pilih nama KK terlebih dahulu.</string>
     <string name="infaq_error_week_locked">Tidak ada minggu yang tersedia atau minggu sudah terkunci.</string>
-    <string name="infaq_error_amount_required">Masukkan jumlah setor kelipatan Rp 20.000 per minggu.</string>
+    <string name="infaq_error_amount_required">Masukkan nominal setoran infaq yang valid (Rp 1 s/d Rp 1.000.000.000).</string>
     <string name="infaq_error_conflict">%1$s sudah terbayar dan terkunci. Pilih minggu atau nominal lain.</string>
     <string name="infaq_preview_locked">Akan membayar &amp; mengunci: %1$s</string>
+    <string name="infaq_preview_auto">Perhitungan otomatis: %1$s</string>
     <string name="infaq_saved_message">Data infaq warga berhasil disimpan dan minggu terkunci.</string>
     <string name="infaq_add_fab_desc">Tambah data infaq</string>
     <string name="infaq_delete_desc">Hapus data infaq</string>
@@ -153,17 +154,35 @@
     <string name="kk_search_placeholder">Cari nama KK atau RT...</string>
     <string name="kk_empty_title">Belum Ada Data KK</string>
     <string name="kk_empty_body">Tekan tombol + di kanan bawah untuk menambahkan daftar Nama KK dan RT.</string>
+    <string name="kk_filtered_empty_title">Tidak Ada KK yang Cocok</string>
+    <string name="kk_filtered_empty_body">Tidak ditemukan KK sesuai filter pegangan petugas, status tagihan minggu berjalan, atau pencarian Anda.</string>
     <string name="kk_form_title">Tambah Data KK</string>
     <string name="kk_name_label">Nama KK</string>
     <string name="kk_name_placeholder">Contoh: Bpk. Ahmad Hidayat</string>
     <string name="kk_rt_label">RT</string>
     <string name="kk_rt_placeholder">Contoh: 01</string>
+    <string name="kk_officer_label">Pegangan Petugas</string>
     <string name="kk_save_button">Simpan KK</string>
     <string name="kk_error_name">Nama KK tidak boleh kosong.</string>
     <string name="kk_error_rt">Nomor RT tidak boleh kosong.</string>
     <string name="kk_saved_message">Data KK berhasil ditambahkan.</string>
+    <string name="kk_officer_updated_message">Pegangan KK berhasil dipindahkan dan tersinkron.</string>
     <string name="kk_add_fab_desc">Tambah KK baru</string>
     <string name="kk_delete_desc">Hapus data KK</string>
+    <string name="kk_filter_officer_title">Pegangan Petugas</string>
+    <string name="kk_filter_all">Semua (%1$d)</string>
+    <string name="kk_filter_officer_item">%1$s (%2$d)</string>
+    <string name="kk_filter_billing_title">Status Tagihan • %1$s</string>
+    <string name="kk_filter_billing_all">Semua Status</string>
+    <string name="kk_filter_billing_due">Tagihan Minggu Ini (%1$d)</string>
+    <string name="kk_filter_billing_paid">Sudah Lunas (%1$d)</string>
+    <string name="kk_section_officer_header">Pegangan %1$s (%2$d KK)</string>
+    <string name="kk_badge_due_current_week">Tagihan • %1$s</string>
+    <string name="kk_badge_paid_current_week">Lunas • %1$s</string>
+    <string name="kk_action_reassign">Pindah ke %1$s</string>
+    <string name="kk_action_quick_pay">Catat Infaq</string>
+    <string name="infaq_picker_filter_officer">Pegangan %1$s</string>
+    <string name="infaq_picker_filter_due">Tagihan %1$s</string>
 
     <!-- Sekretaris Workspace Menus -->
     <string name="sekretaris_header_subtitle">Sekretaris • Pembukuan Kas Masjid</string>
@@ -192,7 +211,7 @@
     <string name="sek_pemasukan_filter_kk">Infaq KK</string>
     <string name="sek_pemasukan_filter_donatur">Donatur</string>
     <string name="sek_pemasukan_filter_lain">Pemasukan Lain</string>
-    <string name="sek_pemasukan_filter_setoran">Setoran Petugas</string>
+    <string name="sek_pemasukan_filter_setoran">Setoran Kas</string>
     <string name="sek_pemasukan_empty_title">Belum Ada Catatan Pemasukan</string>
     <string name="sek_pemasukan_empty_body">Pemasukan dari Petugas (Infaq KK &amp; Donatur) akan otomatis muncul di sini. Anda juga bisa menekan + untuk mencatat pemasukan lain.</string>
     <string name="sek_pemasukan_form_title">Tambah Pemasukan Lain</string>
@@ -207,6 +226,24 @@
     <string name="sek_pemasukan_saved_message">Pemasukan lain berhasil disimpan.</string>
     <string name="sek_pemasukan_add_fab_desc">Tambah pemasukan lain</string>
     <string name="sek_pemasukan_delete_desc">Hapus pemasukan</string>
+    <string name="action_add_donatur">Catat Donatur</string>
+    <string name="action_add_pemasukan_lain">Pemasukan Lain</string>
+    <string name="action_setor_bendahara">Setor ke Bendahara</string>
+    <string name="setor_bendahara_dialog_title">Setor Titipan ke Bendahara</string>
+    <string name="setor_bendahara_dialog_desc">Bukti serah terima uang titipan donatur lengkap dengan tanda tangan penyetor, penerima, dan verifikasi Bendahara.</string>
+    <string name="setor_bendahara_submit">Simpan &amp; Kirim Bukti Setor</string>
+    <string name="setor_bendahara_sig_depositor_label">TTD Penyetor (%1$s)</string>
+    <string name="setor_bendahara_sig_receiver_label">TTD Penerima (Bendahara)</string>
+    <string name="donatur_status_direct_bendahara">Langsung di Kas Bendahara</string>
+    <string name="donatur_status_verified">Sudah Disetor &amp; Sah</string>
+    <string name="donatur_status_pending">Menunggu Verifikasi Bendahara</string>
+    <string name="donatur_status_partial">Sebagian Disetor</string>
+    <string name="donatur_status_undeposited">Belum Disetor</string>
+    <string name="role_custody_sekretaris_title">Titipan Donatur Sekretaris</string>
+    <string name="role_custody_pengurus_title">Titipan Donatur Pengurus</string>
+    <string name="role_custody_breakdown_title">Posisi Titipan Sekretaris &amp; Pengurus</string>
+    <string name="setor_proof_verified_badge">Bukti Sah • Terverifikasi Bendahara</string>
+    <string name="setor_proof_pending_badge">Bukti Terkirim • Menunggu Verifikasi Bendahara</string>
 
     <!-- Sekretaris Pengeluaran -->
     <string name="sek_pengeluaran_total">Total Pengeluaran Pembangunan</string>
@@ -242,18 +279,21 @@
     <string name="ben_kas_total_terkumpul_label">Total Terkumpul</string>
     <string name="ben_kas_total_pengeluaran_label">Total Pengeluaran</string>
     <string name="ben_kas_verified_cash_label">Kas Terverifikasi di Bendahara</string>
-    <string name="ben_kas_verified_cash_desc">Setoran petugas sah + pemasukan lain dikurangi pengeluaran</string>
+    <string name="ben_kas_verified_cash_desc">Total setoran sah + donatur langsung Bendahara &amp; pemasukan lain</string>
     <string name="ben_kas_pending_label">Menunggu Verifikasi</string>
     <string name="ben_kas_petugas_held_label">Di Tangan Petugas</string>
     <string name="ben_kas_tab_setoran">Setoran</string>
+    <string name="ben_kas_tab_donatur">Donatur</string>
     <string name="ben_kas_tab_pengeluaran">Pengeluaran</string>
     <string name="ben_kas_tab_masuk_lain">Masuk Lain</string>
     <string name="ben_kas_filter_all">Semua</string>
     <string name="ben_kas_filter_pending">Perlu Verifikasi</string>
     <string name="ben_kas_filter_verified">Sudah Sah</string>
     <string name="ben_kas_list_title">Pemeriksaan &amp; Verifikasi Kas</string>
-    <string name="ben_kas_empty_title">Belum Ada Setoran Petugas</string>
-    <string name="ben_kas_empty_body">Setoran yang dikirim dari menu Petugas akan tampil di sini lengkap dengan tanda tangan untuk diverifikasi oleh Bendahara.</string>
+    <string name="ben_kas_empty_title">Belum Ada Setoran Masuk</string>
+    <string name="ben_kas_empty_body">Setoran dari Petugas, Sekretaris, maupun Pengurus akan tampil di sini lengkap dengan tanda tangan untuk diverifikasi oleh Bendahara.</string>
+    <string name="ben_kas_donatur_empty_title">Belum Ada Data Donatur</string>
+    <string name="ben_kas_donatur_empty_body">Sumbangan donatur yang dicatat Petugas, Sekretaris, Bendahara, atau Pengurus akan tampil di sini.</string>
     <string name="ben_kas_pengeluaran_empty_title">Belum Ada Pengeluaran Sekretaris</string>
     <string name="ben_kas_pengeluaran_empty_body">Pengeluaran pembangunan yang dicatat oleh Sekretaris akan otomatis tampil di sini agar Bendahara dapat memeriksa rinciannya.</string>
     <string name="ben_kas_masuk_lain_empty_title">Belum Ada Pemasukan Lain</string>
@@ -306,10 +346,10 @@
     <string name="ben_laporan_copied_snackbar">Laporan keuangan disalin ke clipboard, siap ditempel di WhatsApp.</string>
 
     <!-- Pengurus Control Dashboard (Read-Only) -->
-    <string name="pengurus_header_subtitle">Pengurus DKM • Dasbor Kontrol (Baca Saja)</string>
+    <string name="pengurus_header_subtitle">Pengurus DKM • Dasbor Kontrol &amp; Donatur</string>
     <string name="menu_peng_ringkasan">Ringkasan</string>
     <string name="menu_peng_riwayat">Riwayat</string>
-    <string name="peng_readonly_banner">Mode Kontrol Pengurus: seluruh data tampil langsung dari Petugas, Sekretaris &amp; Bendahara (hanya lihat).</string>
+    <string name="peng_readonly_banner">Panel Kontrol Pengurus: pantau seluruh data keuangan, ACC Ketua, dan catat donatur masjid.</string>
     <string name="peng_total_terkumpul">Total Dana Terkumpul</string>
     <string name="peng_sisa_saldo">Sisa Saldo Pembangunan</string>
     <string name="peng_total_pengeluaran">Total Pengeluaran</string>
@@ -354,19 +394,31 @@
     <string name="sek_lpj_saved_kwitansi_success">Kwitansi PDF berhasil disimpan.</string>
     <string name="sek_lpj_export_error">Gagal membuat file PDF. Silakan coba lagi.</string>
 
-    <!-- BKU & Kwitansi Otomatis -->
-    <string name="sek_lpj_view_bku">BKU Otomatis</string>
-    <string name="sek_lpj_view_lpj">Ringkasan LPJ</string>
-    <string name="sek_lpj_view_kwitansi">Kwitansi (%1$d)</string>
+    <!-- BKU, Iuran per KK & Kwitansi Otomatis -->
+    <string name="sek_lpj_view_bku">BKU</string>
+    <string name="sek_lpj_view_lpj">LPJ</string>
+    <string name="sek_lpj_view_iuran_kk">Iuran KK</string>
+    <string name="sek_lpj_view_kwitansi">Kwitansi</string>
     <string name="sek_bku_title">BUKU KAS UMUM</string>
     <string name="sek_bku_periode_prefix">Periode : %1$s</string>
     <string name="sek_bku_format_badge">Format BKU DKM</string>
     <string name="sek_bku_format_note">Diisi oleh Sekretaris / Bendahara\nDisimpan di Arsip DKM</string>
-    <string name="sek_bku_include_kwitansi">Sertakan Lampiran Kwitansi Otomatis di PDF</string>
-    <string name="sek_kwitansi_filter_all">Semua</string>
-    <string name="sek_kwitansi_filter_keluar">Pengeluaran (BKK)</string>
-    <string name="sek_kwitansi_filter_masuk">Pemasukan (BKM)</string>
-    <string name="sek_kwitansi_empty">Belum ada transaksi pada periode ini untuk dibuatkan kwitansi otomatis.</string>
+    <string name="sek_bku_include_kwitansi">Sertakan Lampiran Kwitansi Pengeluaran (BKK) di PDF</string>
+    <string name="sek_iuran_kk_saved_pdf_success">Rincian iuran per KK PDF berhasil disimpan.</string>
+    <string name="sek_iuran_kk_hero_title">Total Iuran Infaq per KK</string>
+    <string name="sek_iuran_kk_hero_meta">%1$d dari %2$d KK sudah setor • %3$d transaksi (%4$d mgg)</string>
+    <string name="sek_iuran_kk_search_placeholder">Cari nama KK, RT, atau petugas...</string>
+    <string name="sek_iuran_kk_filter_all_rt">Semua RT</string>
+    <string name="sek_iuran_kk_filter_rt">RT %1$s</string>
+    <string name="sek_iuran_kk_status_all">Semua</string>
+    <string name="sek_iuran_kk_status_paid">Sudah Setor</string>
+    <string name="sek_iuran_kk_status_unpaid">Belum Setor</string>
+    <string name="sek_iuran_kk_empty">Belum ada data KK atau setoran infaq yang cocok pada periode dan filter ini.</string>
+    <string name="sek_iuran_kk_shortcut_btn">Cetak Rincian per KK</string>
+    <string name="sek_iuran_kk_expand_show">Lihat %1$d rincian setoran</string>
+    <string name="sek_iuran_kk_expand_hide">Sembunyikan rincian</string>
+    <string name="sek_kwitansi_expense_only_note">Kwitansi Pengeluaran Kas (BKK) • %1$d bukti pengeluaran yang telah disetujui.</string>
+    <string name="sek_kwitansi_empty">Belum ada pengeluaran yang disetujui pada periode ini untuk dibuatkan kwitansi.</string>
     <string name="sek_kwitansi_print_one">Cetak</string>
     <string name="sek_kwitansi_share_one">Bagikan</string>
     <string name="sek_kwitansi_save_one">Simpan PDF</string>
@@ -477,4 +529,18 @@
     <string name="delete_confirm_kk_body">Data KK \"%1$s\" akan dihapus permanen dari daftar warga di Firebase. Catatan infaq historis tetap tersimpan di pembukuan kas.</string>
     <string name="delete_confirm_button">Hapus Permanen</string>
     <string name="delete_success_synced">Data berhasil dihapus permanen dari server Firebase.</string>
+
+    <!-- Edit Action & Forms -->
+    <string name="action_edit">Edit Data</string>
+    <string name="action_save_changes">Simpan Perubahan</string>
+    <string name="edit_success_synced">Perubahan data berhasil disimpan ke server.</string>
+    <string name="kk_edit_form_title">Edit Data Warga (KK)</string>
+    <string name="infaq_edit_form_title">Edit Data Infaq KK</string>
+    <string name="donatur_edit_form_title">Edit Data Donatur</string>
+    <string name="setor_edit_form_title">Edit Bukti Setoran</string>
+    <string name="sek_pemasukan_edit_form_title">Edit Pemasukan Lain</string>
+    <string name="sek_pengeluaran_edit_form_title">Edit Pengeluaran</string>
+    <string name="sek_pengeluaran_edit_reset_notice">Perubahan data pengeluaran akan mengembalikan status persetujuan menjadi Menunggu ACC Ketua.</string>
+    <string name="ben_anggaran_edit_form_title">Edit Pos Anggaran</string>
+    <string name="state_saving_infaq">Menyimpan…</string>
 </resources>

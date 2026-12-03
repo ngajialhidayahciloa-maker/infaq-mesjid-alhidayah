@@ -5,6 +5,11 @@ import com.example.data.local.InfaqEntryEntity
 import com.example.data.local.PemasukanLainEntity
 import com.example.data.local.PengeluaranEntity
 import com.example.data.local.STATUS_PENGELUARAN_DISETUJUI
+import com.example.data.remote.DEFAULT_OFFICER_1_NAME
+import com.example.data.remote.DEFAULT_OFFICER_2_NAME
+import com.example.data.remote.MasjidWorkspace
+import com.example.data.remote.OFFICER_2_ID
+import com.example.data.remote.normalizeOfficerId
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -196,7 +201,8 @@ fun buildSekretarisLpjReport(
     pemasukanLainEntries: List<PemasukanLainEntity>,
     pengeluaranEntries: List<PengeluaranEntity>,
     profile: BkuReportProfile = BkuReportProfile(),
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    workspace: MasjidWorkspace? = null
 ): SekretarisLpjReport {
     val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
     val targetMonth: Int?
@@ -319,24 +325,55 @@ fun buildSekretarisLpjReport(
         val expenseEntityId: String? = null
     )
 
+    data class OfficerDayKey(
+        val year: Int,
+        val month: Int,
+        val dayOfMonth: Int,
+        val officerId: String
+    )
+
     val rawMutations = buildList {
-        infaqInPeriod.forEach { entry ->
-            add(
-                RawMutation(
-                    timestamp = entry.createdAtMillis,
-                    orderTieBreaker = entry.createdAtMillis,
-                    orderTieBreakerId = entry.id,
-                    source = "Infaq KK",
-                    noKode = kodeAkunPemasukan("Infaq KK"),
-                    desc = "Infaq KK: ${entry.namaKk} (RT ${entry.rt}) • ${entry.keteranganPeriode}",
-                    pihakNama = "${entry.namaKk} (RT ${entry.rt})",
-                    untukKeperluan = "Infaq Pembangunan Masjid (${entry.keteranganPeriode})",
-                    catatan = "",
-                    masuk = entry.jumlahSetor,
-                    keluar = 0L
+        infaqInPeriod
+            .groupBy { entry ->
+                val cal = Calendar.getInstance().apply { timeInMillis = entry.createdAtMillis }
+                OfficerDayKey(
+                    year = cal.get(Calendar.YEAR),
+                    month = cal.get(Calendar.MONTH),
+                    dayOfMonth = cal.get(Calendar.DAY_OF_MONTH),
+                    officerId = normalizeOfficerId(entry.petugasId)
                 )
-            )
-        }
+            }
+            .forEach { (key, dayEntries) ->
+                val batchTimestamp = dayEntries.maxOf { it.createdAtMillis }
+                val batchTotal = dayEntries.sumOf { it.jumlahSetor }
+                val kkCount = dayEntries.size
+                val officerName = workspace?.resolveOfficerName(key.officerId)
+                    ?: dayEntries
+                        .maxByOrNull { it.createdAtMillis }
+                        ?.petugasNama
+                        ?.takeIf { it.isNotBlank() }
+                    ?: if (key.officerId == OFFICER_2_ID) {
+                        DEFAULT_OFFICER_2_NAME
+                    } else {
+                        DEFAULT_OFFICER_1_NAME
+                    }
+                val tanggalPendek = formatTanggalPendek(batchTimestamp)
+                add(
+                    RawMutation(
+                        timestamp = batchTimestamp,
+                        orderTieBreaker = batchTimestamp,
+                        orderTieBreakerId = "${key.year}_${key.month}_${key.dayOfMonth}_${key.officerId}",
+                        source = "Infaq KK",
+                        noKode = kodeAkunPemasukan("Infaq KK"),
+                        desc = "Masuk Uang Infaq KK dari Petugas a.n. $officerName ($kkCount KK)",
+                        pihakNama = "Petugas a.n. $officerName",
+                        untukKeperluan = "Setoran Infaq Mingguan dari Petugas a.n. $officerName ($kkCount KK)",
+                        catatan = "Rekap input $kkCount KK • $tanggalPendek",
+                        masuk = batchTotal,
+                        keluar = 0L
+                    )
+                )
+            }
         donaturInPeriod.forEach { entry ->
             val detail = listOf(entry.namaDonatur, entry.asalAlamat, entry.keterangan)
                 .filter { it.isNotBlank() }
@@ -495,28 +532,22 @@ fun buildSekretarisLpjReport(
         }
     }
 
-    val kwitansiList = rawMutations.mapIndexed { idx, mut ->
-        val noBukti = assignedProofMap[idx] ?: "KW-${idx + 1}"
-        val isPemasukan = mut.masuk > 0L
-        val nominal = if (isPemasukan) mut.masuk else mut.keluar
-        val fullPurpose = if (mut.catatan.isNotBlank() && !isPemasukan) {
+    val kwitansiList = rawMutations.mapIndexedNotNull { idx, mut ->
+        if (mut.keluar <= 0L) return@mapIndexedNotNull null
+        val noBukti = assignedProofMap[idx] ?: "BKK-${idx + 1}"
+        val nominal = mut.keluar
+        val fullPurpose = if (mut.catatan.isNotBlank()) {
             "${mut.untukKeperluan} (${mut.catatan}) • Disetujui Ketua Panitia"
-        } else if (!isPemasukan) {
-            "${mut.untukKeperluan} • Disetujui Ketua Panitia"
         } else {
-            mut.untukKeperluan
+            "${mut.untukKeperluan} • Disetujui Ketua Panitia"
         }
         LpjKwitansiItem(
             nomorBukti = noBukti,
             noKode = mut.noKode,
-            isPemasukan = isPemasukan,
-            judulKwitansi = if (isPemasukan) {
-                "KWITANSI PENERIMAAN KAS (BKM)"
-            } else {
-                "KWITANSI PENGELUARAN KAS (BKK)"
-            },
+            isPemasukan = false,
+            judulKwitansi = "KWITANSI PENGELUARAN KAS (BKK)",
             tanggalMillis = mut.timestamp,
-            pihakLabel = if (isPemasukan) "Telah Terima Dari" else "Dibayarkan Kepada",
+            pihakLabel = "Dibayarkan Kepada",
             pihakNama = mut.pihakNama,
             terbilang = terbilangRupiah(nominal),
             untukKeperluan = fullPurpose,

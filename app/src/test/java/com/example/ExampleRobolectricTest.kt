@@ -238,19 +238,33 @@ class ExampleRobolectricTest {
             (conflictResult as InfaqSaveResult.AlreadyPaidConflict).conflictingWeeks
         )
 
-        // Coba bayar jumlah bukan kelipatan Rp 20.000 -> harus ditolak
-        val invalidResult = repo.addInfaqEntry(
+        // Bayar jumlah bukan kelipatan Rp 20.000 (misal Rp 25.000) -> tetap diterima & mengunci 1 minggu
+        val flexibleResult = repo.addInfaqEntry(
             kk = kk,
             mingguKe = 1,
             bulan = 12,
             tahun = 2026,
             jumlahSetor = 25_000L
         )
-        assertTrue(invalidResult is InfaqSaveResult.InvalidAmount)
+        assertTrue(flexibleResult is InfaqSaveResult.Success)
+        assertEquals(5, repo.paidWeekSlots.first().size)
+        assertEquals(25_000L, repo.infaqEntries.first().first { it.id == (flexibleResult as InfaqSaveResult.Success).entryId }.jumlahSetor)
 
-        // Hapus transaksi pertama -> slot Minggu 1..4 otomatis terbuka kembali
+        // Nominal 0 atau negatif -> tetap ditolak
+        val zeroResult = repo.addInfaqEntry(
+            kk = kk,
+            mingguKe = 2,
+            bulan = 12,
+            tahun = 2026,
+            jumlahSetor = 0L
+        )
+        assertTrue(zeroResult is InfaqSaveResult.InvalidAmount)
+
+        // Hapus kedua transaksi -> seluruh slot otomatis terbuka kembali
         val entryId = (firstResult as InfaqSaveResult.Success).entryId
+        val flexibleEntryId = (flexibleResult as InfaqSaveResult.Success).entryId
         repo.deleteInfaqEntry(entryId).getOrThrow()
+        repo.deleteInfaqEntry(flexibleEntryId).getOrThrow()
         assertEquals(0, repo.paidWeekSlots.first().size)
     }
 
@@ -260,6 +274,15 @@ class ExampleRobolectricTest {
             private val items = MutableStateFlow(listOf(KkEntity(id = "kk1", namaKk = "Bpk. Tes", rt = "01")))
             override fun observeAllKk(): Flow<List<KkEntity>> = items
             override suspend fun insertKk(kk: KkEntity): Result<String> = Result.success("kk1")
+            override suspend fun updateKk(
+                id: String,
+                namaKk: String,
+                rt: String,
+                petugasId: String,
+                petugasNama: String
+            ): Result<Unit> = Result.success(Unit)
+            override suspend fun updateKkOfficer(id: String, petugasId: String, petugasNama: String): Result<Unit> =
+                Result.success(Unit)
             override suspend fun deleteKkById(id: String): Result<Unit> =
                 Result.failure(IllegalStateException("Server menolak penghapusan"))
         }
@@ -294,6 +317,51 @@ class ExampleRobolectricTest {
         assertEquals(1, repo.kkList.first().size)
     }
 
+    @Test
+    fun `petugas viewModel assigns and reassigns kk handler with workspace names`() = runTest {
+        val repo = PetugasRepository(
+            kkDao = InMemoryKkDao(),
+            infaqEntryDao = InMemoryInfaqEntryDao(),
+            donaturDao = InMemoryDonaturDao(),
+            setoranDao = InMemorySetoranDao()
+        )
+        val workspaceFlow = MutableStateFlow(
+            MasjidWorkspace(
+                id = "m_kk",
+                name = "Masjid Al-Hidayah",
+                officer1Name = "Ust. Ahmad",
+                officer2Name = "Pak Budi"
+            )
+        )
+        val vm = PetugasViewModel(
+            repository = repo,
+            workspaceFlow = workspaceFlow
+        )
+        val collectJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            vm.uiState.collect { }
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        testScheduler.advanceUntilIdle()
+
+        vm.addKk(namaKk = "Bpk. Ridwan", rt = "04", petugasId = OFFICER_2_ID)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        testScheduler.advanceUntilIdle()
+
+        val savedKk = repo.kkList.first().first()
+        assertEquals(OFFICER_2_ID, savedKk.petugasId)
+        assertEquals("Pak Budi", savedKk.petugasNama)
+
+        vm.reassignKkOfficer(savedKk, OFFICER_1_ID)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        testScheduler.advanceUntilIdle()
+
+        val updatedKk = repo.kkList.first().first()
+        assertEquals(OFFICER_1_ID, updatedKk.petugasId)
+        assertEquals("Ust. Ahmad", updatedKk.petugasNama)
+        assertEquals(R.string.kk_officer_updated_message, vm.snackbarMessageRes.value)
+        collectJob.cancel()
+    }
+
     private class InMemoryKkDao : KkDao {
         private val items = MutableStateFlow<List<KkEntity>>(emptyList())
         private var nextId = 1
@@ -304,6 +372,39 @@ class ExampleRobolectricTest {
             val id = "kk_${nextId++}"
             items.value = items.value + kk.copy(id = id)
             return Result.success(id)
+        }
+
+        override suspend fun updateKk(
+            id: String,
+            namaKk: String,
+            rt: String,
+            petugasId: String,
+            petugasNama: String
+        ): Result<Unit> {
+            items.value = items.value.map { item ->
+                if (item.id == id) {
+                    item.copy(
+                        namaKk = namaKk,
+                        rt = rt,
+                        petugasId = petugasId,
+                        petugasNama = petugasNama
+                    )
+                } else {
+                    item
+                }
+            }
+            return Result.success(Unit)
+        }
+
+        override suspend fun updateKkOfficer(id: String, petugasId: String, petugasNama: String): Result<Unit> {
+            items.value = items.value.map { item ->
+                if (item.id == id) {
+                    item.copy(petugasId = petugasId, petugasNama = petugasNama)
+                } else {
+                    item
+                }
+            }
+            return Result.success(Unit)
         }
 
         override suspend fun deleteKkById(id: String): Result<Unit> {
@@ -355,6 +456,36 @@ class ExampleRobolectricTest {
             return Result.success(InfaqInsertOutcome.Inserted(entryId))
         }
 
+        override suspend fun updateEntryWithSlots(
+            entry: InfaqEntryEntity,
+            slots: List<InfaqWeekSlotEntity>
+        ): Result<InfaqInsertOutcome> {
+            val existing = this.slots.value.filter { it.kkId == entry.kkId && it.entryId != entry.id }
+            val conflicts = slots.mapNotNull { candidate ->
+                if (existing.any {
+                        it.tahun == candidate.tahun &&
+                            it.bulan == candidate.bulan &&
+                            it.mingguKe == candidate.mingguKe
+                    }
+                ) {
+                    WeekPeriod(candidate.tahun, candidate.bulan, candidate.mingguKe)
+                } else {
+                    null
+                }
+            }
+            if (conflicts.isNotEmpty()) {
+                return Result.success(InfaqInsertOutcome.SlotConflict(conflicts))
+            }
+
+            entries.value = entries.value.map { if (it.id == entry.id) entry else it }
+            val savedSlots = slots.map { slot ->
+                val deterministicId = "${slot.kkId}_${slot.tahun}_${slot.bulan}_${slot.mingguKe}"
+                slot.copy(id = deterministicId, entryId = entry.id)
+            }
+            this.slots.value = this.slots.value.filterNot { it.entryId == entry.id } + savedSlots
+            return Result.success(InfaqInsertOutcome.Inserted(entry.id))
+        }
+
         override suspend fun deleteEntryById(id: String): Result<Unit> {
             entries.value = entries.value.filterNot { it.id == id }
             slots.value = slots.value.filterNot { it.entryId == id }
@@ -372,6 +503,11 @@ class ExampleRobolectricTest {
             val id = "don_${nextId++}"
             items.value = items.value + donatur.copy(id = id)
             return Result.success(id)
+        }
+
+        override suspend fun updateDonatur(donatur: DonaturEntity): Result<Unit> {
+            items.value = items.value.map { if (it.id == donatur.id) donatur else it }
+            return Result.success(Unit)
         }
 
         override suspend fun deleteDonaturById(id: String): Result<Unit> {
@@ -392,6 +528,11 @@ class ExampleRobolectricTest {
             return Result.success(id)
         }
 
+        override suspend fun updateSetoran(setoran: SetoranEntity): Result<Unit> {
+            items.value = items.value.map { if (it.id == setoran.id) setoran else it }
+            return Result.success(Unit)
+        }
+
         override suspend fun updateSetoranVerification(
             id: String,
             verified: Boolean,
@@ -409,6 +550,7 @@ class ExampleRobolectricTest {
         private val items = MutableStateFlow<List<PemasukanLainEntity>>(emptyList())
         override fun observeAllPemasukanLain(): Flow<List<PemasukanLainEntity>> = items
         override suspend fun insertPemasukanLain(item: PemasukanLainEntity): Result<String> = Result.success("lain_1")
+        override suspend fun updatePemasukanLain(item: PemasukanLainEntity): Result<Unit> = Result.success(Unit)
         override suspend fun deletePemasukanLainById(id: String): Result<Unit> = Result.success(Unit)
     }
 
@@ -416,6 +558,7 @@ class ExampleRobolectricTest {
         private val items = MutableStateFlow<List<PengeluaranEntity>>(emptyList())
         override fun observeAllPengeluaran(): Flow<List<PengeluaranEntity>> = items
         override suspend fun insertPengeluaran(item: PengeluaranEntity): Result<String> = Result.success("out_1")
+        override suspend fun updatePengeluaran(item: PengeluaranEntity): Result<Unit> = Result.success(Unit)
         override suspend fun updateApprovalStatus(
             id: String,
             status: String,
@@ -429,6 +572,7 @@ class ExampleRobolectricTest {
         private val items = MutableStateFlow<List<AnggaranPosEntity>>(emptyList())
         override fun observeAllAnggaranPos(): Flow<List<AnggaranPosEntity>> = items
         override suspend fun insertAnggaranPos(item: AnggaranPosEntity): Result<String> = Result.success("ang_1")
+        override suspend fun updateAnggaranPos(item: AnggaranPosEntity): Result<Unit> = Result.success(Unit)
         override suspend fun deleteAnggaranPosById(id: String): Result<Unit> = Result.success(Unit)
     }
 }

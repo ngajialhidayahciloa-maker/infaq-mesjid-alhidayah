@@ -777,3 +777,334 @@ test("Petugas Input Infaq transaction: reading non-existent week slots before cr
   );
 });
 
+test("KK officer separation: create with petugasId/petugasNama, legacy create without them, reassign handler by member, block outsider/tampering", async () => {
+  await seedMasjidAndUsers();
+  const p1Db = testEnv.authenticatedContext(PETUGAS1_UID).firestore();
+  const p2Db = testEnv.authenticatedContext(PETUGAS2_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const now = pastDate(5000);
+  const members = [PETUGAS1_UID, PETUGAS2_UID];
+
+  await assertSucceeds(
+    p2Db.collection("masjids").doc(MASJID_ID).update({
+      memberUids: members,
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  const p1Masjid = p1Db.collection("masjids").doc(MASJID_ID);
+  const p2Masjid = p2Db.collection("masjids").doc(MASJID_ID);
+  const outsiderMasjid = outsiderDb.collection("masjids").doc(MASJID_ID);
+
+  // Create KK assigned to Petugas 2
+  await assertSucceeds(
+    p2Masjid.collection("kk_list").doc("kk_p2").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS2_UID,
+      memberUids: members,
+      namaKk: "Bpk. Ridwan",
+      rt: "05",
+      petugasId: "petugas_2",
+      petugasNama: "Petugas 2",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Legacy client create without petugasId/petugasNama still succeeds
+  await assertSucceeds(
+    p1Masjid.collection("kk_list").doc("kk_legacy").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS1_UID,
+      memberUids: members,
+      namaKk: "Bpk. Legacy",
+      rt: "01",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Member can reassign legacy KK from Petugas 1 to Petugas 2
+  await assertSucceeds(
+    p1Masjid.collection("kk_list").doc("kk_legacy").update({
+      petugasId: "petugas_2",
+      petugasNama: "Petugas 2",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Member can also edit namaKk and rt alongside officer assignment
+  await assertSucceeds(
+    p1Masjid.collection("kk_list").doc("kk_legacy").update({
+      petugasId: "petugas_1",
+      petugasNama: "Petugas 1",
+      namaKk: "Bpk. Legacy Edit",
+      rt: "02",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Cannot tamper immutable createdByUid during KK edit
+  await assertFails(
+    p1Masjid.collection("kk_list").doc("kk_legacy").update({
+      createdByUid: PETUGAS2_UID,
+      namaKk: "Tampered",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Outsider cannot reassign KK handler
+  await assertFails(
+    outsiderMasjid.collection("kk_list").doc("kk_p2").update({
+      petugasId: "petugas_1",
+      petugasNama: "Petugas 1",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Member edit actions across all subcollections succeed and enforce anti-tampering invariants", async () => {
+  await seedMasjidAndUsers();
+  const p1Db = testEnv.authenticatedContext(PETUGAS1_UID).firestore();
+  const p2Db = testEnv.authenticatedContext(PETUGAS2_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const now = pastDate(10000);
+  const members = [PETUGAS1_UID, PETUGAS2_UID];
+
+  await assertSucceeds(
+    p2Db.collection("masjids").doc(MASJID_ID).update({
+      memberUids: members,
+      updatedAt: pastDate(9000),
+    })
+  );
+
+  const p1Masjid = p1Db.collection("masjids").doc(MASJID_ID);
+  const p2Masjid = p2Db.collection("masjids").doc(MASJID_ID);
+  const outsiderMasjid = outsiderDb.collection("masjids").doc(MASJID_ID);
+
+  // Seed docs
+  await assertSucceeds(
+    p1Masjid.collection("infaq_entries").doc("infaq_e1").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS1_UID,
+      memberUids: members,
+      kkId: "kk_e1",
+      namaKk: "Bpk. Awal",
+      rt: "01",
+      mingguKe: 1,
+      bulan: 11,
+      tahun: 2026,
+      jumlahMinggu: 1,
+      keteranganPeriode: "Minggu ke-1 November 2026",
+      jumlahSetor: 20000,
+      petugasId: "petugas_1",
+      petugasNama: "Petugas 1",
+      recordedAtMillis: Date.now() - 8000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    p1Masjid.collection("donatur_entries").doc("don_e1").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS1_UID,
+      memberUids: members,
+      tanggalMillis: Date.now() - 8000,
+      namaDonatur: "Hamba Allah",
+      asalAlamat: "RT 01",
+      jumlahDonasi: 100000,
+      keterangan: "Awal",
+      petugasId: "sekretaris",
+      petugasNama: "Sekretaris",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    p1Masjid.collection("setoran_entries").doc("setor_e1").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS1_UID,
+      memberUids: members,
+      tanggalMillis: Date.now() - 8000,
+      penerimaSetor: "Bendahara",
+      jumlahSetor: 20000,
+      petugasId: "petugas_1",
+      petugasNama: "Petugas 1",
+      tandaTanganPenyetor: "0.1,0.1;0.4,0.4",
+      tandaTanganPenerima: "0.2,0.2;0.5,0.5",
+      verifiedByBendahara: false,
+      catatanBendahara: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    p1Masjid.collection("pemasukan_lain").doc("lain_e1").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS1_UID,
+      memberUids: members,
+      tanggalMillis: Date.now() - 8000,
+      sumber: "Kotak Jumat",
+      jumlah: 50000,
+      keterangan: "Lama",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    p1Masjid.collection("pengeluaran_entries").doc("out_e1").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS1_UID,
+      memberUids: members,
+      tanggalMillis: Date.now() - 8000,
+      kategori: "Material",
+      uraian: "Semen",
+      penerima: "TB Jaya",
+      jumlah: 150000,
+      keterangan: "Tahap 1",
+      statusPersetujuan: "MENUNGGU",
+      catatanKetua: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    p1Masjid.collection("anggaran_pos").doc("pos_e1").set({
+      masjidId: MASJID_ID,
+      createdByUid: PETUGAS1_UID,
+      memberUids: members,
+      namaPos: "Pondasi",
+      kategoriTerkait: "Material",
+      targetDana: 1000000,
+      catatan: "Awal",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Member edits Infaq, Donatur, unverified Setoran, PemasukanLain, AnggaranPos
+  await assertSucceeds(
+    p2Masjid.collection("infaq_entries").doc("infaq_e1").update({
+      kkId: "kk_e1",
+      namaKk: "Bpk. Awal",
+      rt: "01",
+      mingguKe: 1,
+      bulan: 11,
+      tahun: 2026,
+      jumlahMinggu: 2,
+      keteranganPeriode: "Minggu 1–2 November 2026 (2 minggu)",
+      jumlahSetor: 40000,
+      petugasId: "petugas_1",
+      petugasNama: "Petugas 1",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    p2Masjid.collection("donatur_entries").doc("don_e1").update({
+      tanggalMillis: Date.now() - 7000,
+      namaDonatur: "Hamba Allah Edit",
+      asalAlamat: "RT 02",
+      jumlahDonasi: 150000,
+      keterangan: "Diperbarui",
+      updatedAt: pastDate(3000),
+    })
+  );
+  // Cannot reassign donatur collector role during edit
+  await assertFails(
+    p2Masjid.collection("donatur_entries").doc("don_e1").update({
+      petugasId: "bendahara",
+      namaDonatur: "Tamper Collector",
+      updatedAt: pastDate(2900),
+    })
+  );
+
+  // Unverified setoran can be edited
+  await assertSucceeds(
+    p1Masjid.collection("setoran_entries").doc("setor_e1").update({
+      tanggalMillis: Date.now() - 7000,
+      penerimaSetor: "Bendahara Hj. Siti",
+      jumlahSetor: 40000,
+      tandaTanganPenyetor: "0.1,0.1;0.6,0.6",
+      tandaTanganPenerima: "0.2,0.2;0.7,0.7",
+      updatedAt: pastDate(3000),
+    })
+  );
+  // Verify setoran, then editing amount must fail
+  await assertSucceeds(
+    p2Masjid.collection("setoran_entries").doc("setor_e1").update({
+      verifiedByBendahara: true,
+      verifiedAtMillis: Date.now() - 2000,
+      catatanBendahara: "OK",
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertFails(
+    p1Masjid.collection("setoran_entries").doc("setor_e1").update({
+      jumlahSetor: 99999,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Pemasukan Lain & Anggaran edits succeed
+  await assertSucceeds(
+    p2Masjid.collection("pemasukan_lain").doc("lain_e1").update({
+      tanggalMillis: Date.now() - 6000,
+      sumber: "Kotak Jumat Revisi",
+      jumlah: 75000,
+      keterangan: "Edit",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    p2Masjid.collection("anggaran_pos").doc("pos_e1").update({
+      namaPos: "Pondasi & Sloof",
+      kategoriTerkait: "Material",
+      targetDana: 2500000,
+      catatan: "Update RAB",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Approve expense, then edit expense resetting status back to MENUNGGU cleanly
+  await assertSucceeds(
+    p2Masjid.collection("pengeluaran_entries").doc("out_e1").update({
+      statusPersetujuan: "DISETUJUI",
+      disetujuiAtMillis: Date.now() - 5000,
+      catatanKetua: "ACC",
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertSucceeds(
+    p1Masjid.collection("pengeluaran_entries").doc("out_e1").update({
+      tanggalMillis: Date.now() - 4000,
+      kategori: "Material",
+      uraian: "Semen 10 zak",
+      penerima: "TB Jaya",
+      jumlah: 300000,
+      keterangan: "Revisi jumlah",
+      statusPersetujuan: "MENUNGGU",
+      disetujuiAtMillis: p1Db.app.firebase.firestore.FieldValue.delete(),
+      catatanKetua: "",
+      updatedAt: pastDate(1500),
+    })
+  );
+  // Cannot edit expense while keeping DISETUJUI status
+  await assertFails(
+    p1Masjid.collection("pengeluaran_entries").doc("out_e1").update({
+      jumlah: 500000,
+      statusPersetujuan: "DISETUJUI",
+      catatanKetua: "",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Outsider edits fail
+  await assertFails(
+    outsiderMasjid.collection("donatur_entries").doc("don_e1").update({
+      namaDonatur: "Hacked",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+

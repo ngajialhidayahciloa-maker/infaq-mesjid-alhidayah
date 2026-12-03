@@ -8,17 +8,27 @@ import com.example.R
 import com.example.data.SekretarisRepository
 import com.example.data.local.DonaturEntity
 import com.example.data.local.InfaqEntryEntity
+import com.example.data.local.KkEntity
 import com.example.data.local.PemasukanLainEntity
 import com.example.data.local.PengeluaranEntity
 import com.example.data.local.STATUS_PENGELUARAN_DISETUJUI
 import com.example.data.local.STATUS_PENGELUARAN_DITOLAK
 import com.example.data.local.STATUS_PENGELUARAN_MENUNGGU
 import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_PENGURUS_ID
+import com.example.data.remote.COLLECTOR_PENGURUS_NAME
+import com.example.data.remote.COLLECTOR_SEKRETARIS_ID
+import com.example.data.remote.COLLECTOR_SEKRETARIS_NAME
+import com.example.data.remote.DonaturDepositStatus
 import com.example.data.remote.ManagedPinTarget
 import com.example.data.remote.MasjidWorkspace
 import com.example.data.remote.MasjidWorkspaceRepository
+import com.example.data.remote.RoleCustodySummary
+import com.example.data.remote.computeRoleDepositSummary
 import com.example.data.remote.extractFirestoreException
 import com.example.data.remote.friendlyFirestoreMessage
+import com.example.data.remote.isOfficerCollectorId
+import com.example.data.remote.resolveDonaturDepositStatusMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +48,13 @@ enum class SekretarisMenuTab(@StringRes val labelRes: Int) {
     PEMASUKAN(R.string.menu_sek_pemasukan),
     PENGELUARAN(R.string.menu_sek_pengeluaran),
     LPJ(R.string.menu_sek_lpj)
+}
+
+enum class SekLpjSubView {
+    BKU,
+    LPJ,
+    IURAN_KK,
+    KWITANSI
 }
 
 enum class PemasukanFilter(@StringRes val labelRes: Int) {
@@ -84,6 +101,7 @@ data class KasActivityItem(
 )
 
 data class SekretarisUiState(
+    val kkList: List<KkEntity> = emptyList(),
     val infaqEntries: List<InfaqEntryEntity> = emptyList(),
     val donaturEntries: List<DonaturEntity> = emptyList(),
     val setoranHistory: List<SetoranEntity> = emptyList(),
@@ -100,6 +118,28 @@ data class SekretarisUiState(
     val sisaSaldo: Long = 0L,
     val sudahDisetorPetugas: Long = 0L,
     val belumDisetorPetugas: Long = 0L,
+    val sudahDisetorSemua: Long = 0L,
+    val menungguVerifikasiSetoran: Long = 0L,
+    val sudahTerverifikasiSetoran: Long = 0L,
+    val sekretarisCustody: RoleCustodySummary = RoleCustodySummary(
+        collectorId = COLLECTOR_SEKRETARIS_ID,
+        collectorName = COLLECTOR_SEKRETARIS_NAME,
+        totalTerkumpul = 0L,
+        totalDisetor = 0L,
+        totalTerverifikasi = 0L,
+        menungguVerifikasi = 0L,
+        kasDiTangan = 0L
+    ),
+    val pengurusCustody: RoleCustodySummary = RoleCustodySummary(
+        collectorId = COLLECTOR_PENGURUS_ID,
+        collectorName = COLLECTOR_PENGURUS_NAME,
+        totalTerkumpul = 0L,
+        totalDisetor = 0L,
+        totalTerverifikasi = 0L,
+        menungguVerifikasi = 0L,
+        kasDiTangan = 0L
+    ),
+    val donaturDepositStatuses: Map<String, DonaturDepositStatus> = emptyMap(),
     val recentActivities: List<KasActivityItem> = emptyList()
 )
 
@@ -139,12 +179,23 @@ class SekretarisViewModel(
     )
 
     val uiState: StateFlow<SekretarisUiState> = combine(
-        repository.infaqEntries,
-        repository.donaturEntries,
-        repository.setoranHistory,
-        repository.pemasukanLainEntries,
-        repository.pengeluaranEntries
-    ) { infaqEntries, donaturEntries, setoranHistory, pemasukanLainEntries, pengeluaranEntries ->
+        combine(
+            repository.kkList,
+            repository.infaqEntries,
+            repository.donaturEntries
+        ) { kkList, infaqEntries, donaturEntries ->
+            Triple(kkList, infaqEntries, donaturEntries)
+        },
+        combine(
+            repository.setoranHistory,
+            repository.pemasukanLainEntries,
+            repository.pengeluaranEntries
+        ) { setoranHistory, pemasukanLainEntries, pengeluaranEntries ->
+            Triple(setoranHistory, pemasukanLainEntries, pengeluaranEntries)
+        }
+    ) { left, right ->
+        val (kkList, infaqEntries, donaturEntries) = left
+        val (setoranHistory, pemasukanLainEntries, pengeluaranEntries) = right
         val approvedPengeluaran = pengeluaranEntries.filter {
             it.statusPersetujuan == STATUS_PENGELUARAN_DISETUJUI
         }
@@ -162,9 +213,37 @@ class SekretarisViewModel(
         val jumlahPengeluaran = approvedPengeluaran.sumOf { it.jumlah }
         val pendingPengeluaranTotal = pendingPengeluaran.sumOf { it.jumlah }
         val sisaSaldo = totalSaldoMasuk - jumlahPengeluaran
-        val sudahDisetorPetugas = setoranHistory.sumOf { it.jumlahSetor }
-        val belumDisetorPetugas = ((jumlahInfaqKk + jumlahDonatur) - sudahDisetorPetugas)
+        val officerDonaturTotal = donaturEntries
+            .filter { isOfficerCollectorId(it.petugasId) }
+            .sumOf { it.jumlahDonasi }
+        val sudahDisetorPetugas = setoranHistory
+            .filter { isOfficerCollectorId(it.petugasId) }
+            .sumOf { it.jumlahSetor }
+        val belumDisetorPetugas = ((jumlahInfaqKk + officerDonaturTotal) - sudahDisetorPetugas)
             .coerceAtLeast(0L)
+        val sudahDisetorSemua = setoranHistory.sumOf { it.jumlahSetor }
+        val sudahTerverifikasiSetoran = setoranHistory
+            .filter { it.verifiedByBendahara }
+            .sumOf { it.jumlahSetor }
+        val menungguVerifikasiSetoran = (sudahDisetorSemua - sudahTerverifikasiSetoran)
+            .coerceAtLeast(0L)
+        val sekretarisCustody = computeRoleDepositSummary(
+            collectorId = COLLECTOR_SEKRETARIS_ID,
+            collectorName = COLLECTOR_SEKRETARIS_NAME,
+            donaturEntries = donaturEntries,
+            setoranHistory = setoranHistory
+        )
+        val pengurusCustody = computeRoleDepositSummary(
+            collectorId = COLLECTOR_PENGURUS_ID,
+            collectorName = COLLECTOR_PENGURUS_NAME,
+            donaturEntries = donaturEntries,
+            setoranHistory = setoranHistory
+        )
+        val donaturStatuses = resolveDonaturDepositStatusMap(
+            infaqEntries = infaqEntries,
+            donaturEntries = donaturEntries,
+            setoranHistory = setoranHistory
+        )
 
         val recent = buildList {
             infaqEntries.forEach { entry ->
@@ -227,6 +306,7 @@ class SekretarisViewModel(
             .take(5)
 
         SekretarisUiState(
+            kkList = kkList,
             infaqEntries = infaqEntries,
             donaturEntries = donaturEntries,
             setoranHistory = setoranHistory,
@@ -243,6 +323,12 @@ class SekretarisViewModel(
             sisaSaldo = sisaSaldo,
             sudahDisetorPetugas = sudahDisetorPetugas,
             belumDisetorPetugas = belumDisetorPetugas,
+            sudahDisetorSemua = sudahDisetorSemua,
+            menungguVerifikasiSetoran = menungguVerifikasiSetoran,
+            sudahTerverifikasiSetoran = sudahTerverifikasiSetoran,
+            sekretarisCustody = sekretarisCustody,
+            pengurusCustody = pengurusCustody,
+            donaturDepositStatuses = donaturStatuses,
             recentActivities = recent
         )
     }.catch { error ->
@@ -255,11 +341,154 @@ class SekretarisViewModel(
         initialValue = SekretarisUiState()
     )
 
+    fun addDonatur(
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.addDonatur(
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur,
+                asalAlamat = asalAlamat,
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.donatur_saved_message
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateDonatur(
+        existing: DonaturEntity,
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateDonatur(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur,
+                asalAlamat = asalAlamat,
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun deleteDonatur(id: String) {
+        if (id.isBlank() || !inFlightDeleteIds.add("donatur_$id")) return
+        viewModelScope.launch {
+            try {
+                repository.deleteDonatur(id)
+                    .onSuccess { _snackbarMessageRes.value = R.string.delete_success_synced }
+                    .onFailure { error ->
+                        _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menghapus data donatur.")
+                    }
+            } finally {
+                inFlightDeleteIds.remove("donatur_$id")
+            }
+        }
+    }
+
+    fun addSetoran(
+        tanggalMillis: Long,
+        penerimaSetor: String,
+        jumlahSetor: Long,
+        tandaTanganPenyetor: String,
+        tandaTanganPenerima: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.addSetoran(
+                tanggalMillis = tanggalMillis,
+                penerimaSetor = penerimaSetor,
+                jumlahSetor = jumlahSetor,
+                tandaTanganPenyetor = tandaTanganPenyetor,
+                tandaTanganPenerima = tandaTanganPenerima
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.setoran_saved_message
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan bukti setoran.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateSetoran(
+        existing: SetoranEntity,
+        tanggalMillis: Long,
+        penerimaSetor: String,
+        jumlahSetor: Long,
+        tandaTanganPenyetor: String,
+        tandaTanganPenerima: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateSetoran(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                penerimaSetor = penerimaSetor,
+                jumlahSetor = jumlahSetor,
+                tandaTanganPenyetor = tandaTanganPenyetor,
+                tandaTanganPenerima = tandaTanganPenerima
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui bukti setoran.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun deleteSetoran(id: String) {
+        if (id.isBlank() || !inFlightDeleteIds.add("setoran_$id")) return
+        viewModelScope.launch {
+            try {
+                repository.deleteSetoran(id)
+                    .onSuccess { _snackbarMessageRes.value = R.string.delete_success_synced }
+                    .onFailure { error ->
+                        _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menghapus data setoran.")
+                    }
+            } finally {
+                inFlightDeleteIds.remove("setoran_$id")
+            }
+        }
+    }
+
     fun addPemasukanLain(
         tanggalMillis: Long,
         sumber: String,
         jumlah: Long,
         keterangan: String,
+        onError: (String) -> Unit = {},
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -272,7 +501,36 @@ class SekretarisViewModel(
                 _snackbarMessageRes.value = R.string.sek_pemasukan_saved_message
                 onComplete()
             }.onFailure { error ->
-                _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menyimpan pemasukan lain.")
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan pemasukan lain.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updatePemasukanLain(
+        existing: PemasukanLainEntity,
+        tanggalMillis: Long,
+        sumber: String,
+        jumlah: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updatePemasukanLain(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                sumber = sumber,
+                jumlah = jumlah,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui pemasukan lain.")
+                _errorMessage.value = friendly
+                onError(friendly)
             }
         }
     }
@@ -299,6 +557,7 @@ class SekretarisViewModel(
         penerima: String,
         jumlah: Long,
         keterangan: String,
+        onError: (String) -> Unit = {},
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -313,7 +572,40 @@ class SekretarisViewModel(
                 _snackbarMessageRes.value = R.string.sek_pengeluaran_pending_saved_message
                 onComplete()
             }.onFailure { error ->
-                _errorMessage.value = friendlyFirestoreMessage(error, "Gagal mengajukan pengeluaran.")
+                val friendly = friendlyFirestoreMessage(error, "Gagal mengajukan pengeluaran.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updatePengeluaran(
+        existing: PengeluaranEntity,
+        tanggalMillis: Long,
+        kategori: String,
+        uraian: String,
+        penerima: String,
+        jumlah: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updatePengeluaran(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                kategori = kategori,
+                uraian = uraian,
+                penerima = penerima,
+                jumlah = jumlah,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui data pengeluaran.")
+                _errorMessage.value = friendly
+                onError(friendly)
             }
         }
     }
@@ -339,6 +631,10 @@ class SekretarisViewModel(
 
     fun showKwitansiSavedMessage() {
         _snackbarMessageRes.value = R.string.sek_lpj_saved_kwitansi_success
+    }
+
+    fun showIuranKkSavedMessage() {
+        _snackbarMessageRes.value = R.string.sek_iuran_kk_saved_pdf_success
     }
 
     fun showProfileSavedMessage() {

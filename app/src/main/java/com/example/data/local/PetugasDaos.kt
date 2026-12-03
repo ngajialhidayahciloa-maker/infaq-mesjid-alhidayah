@@ -11,6 +11,14 @@ sealed interface InfaqInsertOutcome {
 interface KkDao {
     fun observeAllKk(): Flow<List<KkEntity>>
     suspend fun insertKk(kk: KkEntity): Result<String>
+    suspend fun updateKk(
+        id: String,
+        namaKk: String,
+        rt: String,
+        petugasId: String,
+        petugasNama: String
+    ): Result<Unit>
+    suspend fun updateKkOfficer(id: String, petugasId: String, petugasNama: String): Result<Unit>
     suspend fun deleteKkById(id: String): Result<Unit>
 }
 
@@ -22,18 +30,24 @@ interface InfaqEntryDao {
         entry: InfaqEntryEntity,
         slots: List<InfaqWeekSlotEntity>
     ): Result<InfaqInsertOutcome>
+    suspend fun updateEntryWithSlots(
+        entry: InfaqEntryEntity,
+        slots: List<InfaqWeekSlotEntity>
+    ): Result<InfaqInsertOutcome>
     suspend fun deleteEntryById(id: String): Result<Unit>
 }
 
 interface DonaturDao {
     fun observeAllDonatur(): Flow<List<DonaturEntity>>
     suspend fun insertDonatur(donatur: DonaturEntity): Result<String>
+    suspend fun updateDonatur(donatur: DonaturEntity): Result<Unit>
     suspend fun deleteDonaturById(id: String): Result<Unit>
 }
 
 interface SetoranDao {
     fun observeAllSetoran(): Flow<List<SetoranEntity>>
     suspend fun insertSetoran(setoran: SetoranEntity): Result<String>
+    suspend fun updateSetoran(setoran: SetoranEntity): Result<Unit>
     suspend fun updateSetoranVerification(
         id: String,
         verified: Boolean,
@@ -46,12 +60,14 @@ interface SetoranDao {
 interface PemasukanLainDao {
     fun observeAllPemasukanLain(): Flow<List<PemasukanLainEntity>>
     suspend fun insertPemasukanLain(item: PemasukanLainEntity): Result<String>
+    suspend fun updatePemasukanLain(item: PemasukanLainEntity): Result<Unit>
     suspend fun deletePemasukanLainById(id: String): Result<Unit>
 }
 
 interface PengeluaranDao {
     fun observeAllPengeluaran(): Flow<List<PengeluaranEntity>>
     suspend fun insertPengeluaran(item: PengeluaranEntity): Result<String>
+    suspend fun updatePengeluaran(item: PengeluaranEntity): Result<Unit>
     suspend fun updateApprovalStatus(
         id: String,
         status: String,
@@ -64,5 +80,6 @@ interface PengeluaranDao {
 interface AnggaranPosDao {
     fun observeAllAnggaranPos(): Flow<List<AnggaranPosEntity>>
     suspend fun insertAnggaranPos(item: AnggaranPosEntity): Result<String>
+    suspend fun updateAnggaranPos(item: AnggaranPosEntity): Result<Unit>
     suspend fun deleteAnggaranPosById(id: String): Result<Unit>
 }

@@ -14,6 +14,12 @@ const val OFFICER_1_ID = "petugas_1"
 const val OFFICER_2_ID = "petugas_2"
 const val DEFAULT_OFFICER_1_NAME = "Petugas 1"
 const val DEFAULT_OFFICER_2_NAME = "Petugas 2"
+const val COLLECTOR_SEKRETARIS_ID = "sekretaris"
+const val COLLECTOR_BENDAHARA_ID = "bendahara"
+const val COLLECTOR_PENGURUS_ID = "pengurus"
+const val COLLECTOR_SEKRETARIS_NAME = "Sekretaris"
+const val COLLECTOR_BENDAHARA_NAME = "Bendahara"
+const val COLLECTOR_PENGURUS_NAME = "Pengurus"
 const val DEFAULT_SYNCED_KETUA_PIN = "5555"
 
 enum class ManagedPinTarget(
@@ -113,8 +119,43 @@ data class OfficerCustodySummary(
     val kasDiTangan: Long
 )
 
+data class RoleCustodySummary(
+    val collectorId: String,
+    val collectorName: String,
+    val totalTerkumpul: Long,
+    val totalDisetor: Long,
+    val totalTerverifikasi: Long,
+    val menungguVerifikasi: Long,
+    val kasDiTangan: Long
+)
+
+enum class DonaturDepositStatus {
+    DIRECT_BENDAHARA,
+    VERIFIED_BY_BENDAHARA,
+    PENDING_BENDAHARA_VERIFICATION,
+    PARTIAL_DEPOSIT,
+    UNDEPOSITED
+}
+
+fun isOfficerCollectorId(rawPetugasId: String): Boolean {
+    return rawPetugasId.isBlank() ||
+        rawPetugasId == OFFICER_1_ID ||
+        rawPetugasId == OFFICER_2_ID
+}
+
 fun normalizeOfficerId(rawPetugasId: String): String {
     return if (rawPetugasId == OFFICER_2_ID) OFFICER_2_ID else OFFICER_1_ID
+}
+
+fun normalizeDonaturCollectorId(rawPetugasId: String): String {
+    return when (rawPetugasId) {
+        OFFICER_1_ID,
+        OFFICER_2_ID,
+        COLLECTOR_SEKRETARIS_ID,
+        COLLECTOR_BENDAHARA_ID,
+        COLLECTOR_PENGURUS_ID -> rawPetugasId
+        else -> OFFICER_1_ID
+    }
 }
 
 fun computeOfficerCustodySummaries(
@@ -132,10 +173,10 @@ fun computeOfficerCustodySummaries(
             .filter { normalizeOfficerId(it.petugasId) == officerId }
             .sumOf { it.jumlahSetor }
         val totalDonatur = donaturEntries
-            .filter { normalizeOfficerId(it.petugasId) == officerId }
+            .filter { isOfficerCollectorId(it.petugasId) && normalizeOfficerId(it.petugasId) == officerId }
             .sumOf { it.jumlahDonasi }
         val officerSetoran = setoranHistory
-            .filter { normalizeOfficerId(it.petugasId) == officerId }
+            .filter { isOfficerCollectorId(it.petugasId) && normalizeOfficerId(it.petugasId) == officerId }
         val totalDisetor = officerSetoran.sumOf { it.jumlahSetor }
         val totalTerverifikasi = officerSetoran
             .filter { it.verifiedByBendahara }
@@ -157,6 +198,134 @@ fun computeOfficerCustodySummaries(
             kasDiTangan = kasDiTangan
         )
     }
+}
+
+fun computeRoleDepositSummary(
+    collectorId: String,
+    collectorName: String,
+    donaturEntries: List<DonaturEntity>,
+    setoranHistory: List<SetoranEntity>
+): RoleCustodySummary {
+    val totalTerkumpul = donaturEntries
+        .filter { normalizeDonaturCollectorId(it.petugasId) == collectorId }
+        .sumOf { it.jumlahDonasi }
+    val roleSetoran = setoranHistory
+        .filter { normalizeDonaturCollectorId(it.petugasId) == collectorId }
+    val totalDisetor = roleSetoran.sumOf { it.jumlahSetor }
+    val totalTerverifikasi = roleSetoran
+        .filter { it.verifiedByBendahara }
+        .sumOf { it.jumlahSetor }
+    val menungguVerifikasi = roleSetoran
+        .filter { !it.verifiedByBendahara }
+        .sumOf { it.jumlahSetor }
+    val kasDiTangan = (totalTerkumpul - totalDisetor).coerceAtLeast(0L)
+    return RoleCustodySummary(
+        collectorId = collectorId,
+        collectorName = collectorName,
+        totalTerkumpul = totalTerkumpul,
+        totalDisetor = totalDisetor,
+        totalTerverifikasi = totalTerverifikasi,
+        menungguVerifikasi = menungguVerifikasi,
+        kasDiTangan = kasDiTangan
+    )
+}
+
+private data class ChronologicalCollectionEntry(
+    val timestampMillis: Long,
+    val sortKey: String,
+    val amount: Long,
+    val donaturId: String?
+)
+
+fun resolveDonaturDepositStatusMap(
+    infaqEntries: List<InfaqEntryEntity>,
+    donaturEntries: List<DonaturEntity>,
+    setoranHistory: List<SetoranEntity>
+): Map<String, DonaturDepositStatus> {
+    if (donaturEntries.isEmpty()) return emptyMap()
+    val result = mutableMapOf<String, DonaturDepositStatus>()
+
+    fun assignFifo(
+        items: List<ChronologicalCollectionEntry>,
+        collectorSetoran: List<SetoranEntity>
+    ) {
+        val verifiedTotal = collectorSetoran.filter { it.verifiedByBendahara }.sumOf { it.jumlahSetor }
+        val depositedTotal = collectorSetoran.sumOf { it.jumlahSetor }
+        var cumSum = 0L
+        items
+            .sortedWith(compareBy<ChronologicalCollectionEntry> { it.timestampMillis }.thenBy { it.sortKey })
+            .forEach { item ->
+                val prevCum = cumSum
+                cumSum += item.amount
+                val donaturId = item.donaturId
+                if (donaturId != null) {
+                    val status = when {
+                        cumSum <= verifiedTotal -> DonaturDepositStatus.VERIFIED_BY_BENDAHARA
+                        cumSum <= depositedTotal -> DonaturDepositStatus.PENDING_BENDAHARA_VERIFICATION
+                        prevCum < depositedTotal -> DonaturDepositStatus.PARTIAL_DEPOSIT
+                        else -> DonaturDepositStatus.UNDEPOSITED
+                    }
+                    result[donaturId] = status
+                }
+            }
+    }
+
+    // 1. Bendahara-received Donatur is already directly in Bendahara treasury
+    donaturEntries
+        .filter { normalizeDonaturCollectorId(it.petugasId) == COLLECTOR_BENDAHARA_ID }
+        .forEach { result[it.id] = DonaturDepositStatus.DIRECT_BENDAHARA }
+
+    // 2. Officer 1 & Officer 2 (pooled Infaq KK + Donatur per officer)
+    listOf(OFFICER_1_ID, OFFICER_2_ID).forEach { officerId ->
+        val items = buildList {
+            infaqEntries
+                .filter { normalizeOfficerId(it.petugasId) == officerId }
+                .forEach { entry ->
+                    add(
+                        ChronologicalCollectionEntry(
+                            timestampMillis = entry.createdAtMillis,
+                            sortKey = "0_${entry.id}",
+                            amount = entry.jumlahSetor,
+                            donaturId = null
+                        )
+                    )
+                }
+            donaturEntries
+                .filter { isOfficerCollectorId(it.petugasId) && normalizeOfficerId(it.petugasId) == officerId }
+                .forEach { entry ->
+                    add(
+                        ChronologicalCollectionEntry(
+                            timestampMillis = entry.tanggalMillis,
+                            sortKey = "1_${entry.id}",
+                            amount = entry.jumlahDonasi,
+                            donaturId = entry.id
+                        )
+                    )
+                }
+        }
+        val officerSetoran = setoranHistory
+            .filter { isOfficerCollectorId(it.petugasId) && normalizeOfficerId(it.petugasId) == officerId }
+        assignFifo(items, officerSetoran)
+    }
+
+    // 3. Sekretaris & Pengurus (each deposits their entrusted Donatur entries to Bendahara)
+    listOf(COLLECTOR_SEKRETARIS_ID, COLLECTOR_PENGURUS_ID).forEach { collectorId ->
+        val items = donaturEntries
+            .filter { normalizeDonaturCollectorId(it.petugasId) == collectorId }
+            .map { entry ->
+                ChronologicalCollectionEntry(
+                    timestampMillis = entry.tanggalMillis,
+                    sortKey = entry.id,
+                    amount = entry.jumlahDonasi,
+                    donaturId = entry.id
+                )
+            }
+        val roleSetoran = setoranHistory
+            .filter { normalizeDonaturCollectorId(it.petugasId) == collectorId }
+        assignFifo(items, roleSetoran)
+    }
+
+    return result
 }
 
 sealed interface WorkspaceGateState {

@@ -14,10 +14,10 @@ import com.example.data.remote.DEFAULT_OFFICER_1_NAME
 import com.example.data.remote.OFFICER_1_ID
 import com.example.data.remote.friendlyFirestoreMessage
 import com.example.data.remote.normalizeOfficerId
-import com.example.util.WEEKLY_INFAQ_RATE
 import com.example.util.WeekPeriod
+import com.example.util.calculateInfaqCoveragePlan
 import com.example.util.computeCoveredWeeks
-import com.example.util.formatCoveredPeriodSummary
+import com.example.util.formatInfaqPeriodSummary
 import kotlinx.coroutines.flow.Flow
 
 sealed interface InfaqSaveResult {
@@ -39,7 +39,12 @@ class PetugasRepository(
     val donaturEntries: Flow<List<DonaturEntity>> = donaturDao.observeAllDonatur()
     val setoranHistory: Flow<List<SetoranEntity>> = setoranDao.observeAllSetoran()
 
-    suspend fun addKk(namaKk: String, rt: String): Result<String> {
+    suspend fun addKk(
+        namaKk: String,
+        rt: String,
+        petugasId: String = OFFICER_1_ID,
+        petugasNama: String = DEFAULT_OFFICER_1_NAME
+    ): Result<String> {
         val normalizedRt = rt.trim().let { raw ->
             val digits = raw.filter { it.isDigit() }
             if (digits.isNotEmpty() && digits.length == 1) "0$digits" else raw.trim()
@@ -47,8 +52,42 @@ class PetugasRepository(
         return kkDao.insertKk(
             KkEntity(
                 namaKk = namaKk.trim(),
-                rt = normalizedRt
+                rt = normalizedRt,
+                petugasId = normalizeOfficerId(petugasId),
+                petugasNama = petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }
             )
+        )
+    }
+
+    suspend fun updateKk(
+        id: String,
+        namaKk: String,
+        rt: String,
+        petugasId: String,
+        petugasNama: String
+    ): Result<Unit> {
+        val normalizedRt = rt.trim().let { raw ->
+            val digits = raw.filter { it.isDigit() }
+            if (digits.isNotEmpty() && digits.length == 1) "0$digits" else raw.trim()
+        }
+        return kkDao.updateKk(
+            id = id,
+            namaKk = namaKk.trim(),
+            rt = normalizedRt,
+            petugasId = normalizeOfficerId(petugasId),
+            petugasNama = petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }
+        )
+    }
+
+    suspend fun updateKkOfficer(
+        id: String,
+        petugasId: String,
+        petugasNama: String
+    ): Result<Unit> {
+        return kkDao.updateKkOfficer(
+            id = id,
+            petugasId = normalizeOfficerId(petugasId),
+            petugasNama = petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }
         )
     }
 
@@ -65,15 +104,12 @@ class PetugasRepository(
         petugasId: String = OFFICER_1_ID,
         petugasNama: String = DEFAULT_OFFICER_1_NAME
     ): InfaqSaveResult {
-        if (jumlahSetor <= 0L || jumlahSetor % WEEKLY_INFAQ_RATE != 0L) {
+        if (jumlahSetor <= 0L || jumlahSetor > 1_000_000_000L) {
             return InfaqSaveResult.InvalidAmount
         }
 
-        val weekCountLong = jumlahSetor / WEEKLY_INFAQ_RATE
-        if (weekCountLong !in 1L..260L) {
-            return InfaqSaveResult.Error("Jumlah setoran maksimal untuk 260 minggu (Rp 5.200.000) per transaksi.")
-        }
-        val weekCount = weekCountLong.toInt()
+        val coveragePlan = calculateInfaqCoveragePlan(jumlahSetor)
+        val weekCount = coveragePlan.weekCount
         val coveredWeeks = computeCoveredWeeks(
             startYear = tahun,
             startMonth = bulan,
@@ -101,7 +137,7 @@ class PetugasRepository(
             bulan = bulan,
             tahun = tahun,
             jumlahMinggu = weekCount,
-            keteranganPeriode = formatCoveredPeriodSummary(coveredWeeks),
+            keteranganPeriode = formatInfaqPeriodSummary(coveredWeeks, jumlahSetor),
             jumlahSetor = jumlahSetor,
             petugasId = cleanPetugasId,
             petugasNama = cleanPetugasNama,
@@ -136,6 +172,84 @@ class PetugasRepository(
         )
     }
 
+    suspend fun updateInfaqEntry(
+        existingEntry: InfaqEntryEntity,
+        kk: KkEntity,
+        mingguKe: Int,
+        bulan: Int,
+        tahun: Int,
+        jumlahSetor: Long,
+        petugasId: String = existingEntry.petugasId,
+        petugasNama: String = existingEntry.petugasNama
+    ): InfaqSaveResult {
+        if (jumlahSetor <= 0L || jumlahSetor > 1_000_000_000L) {
+            return InfaqSaveResult.InvalidAmount
+        }
+
+        val coveragePlan = calculateInfaqCoveragePlan(jumlahSetor)
+        val weekCount = coveragePlan.weekCount
+        val coveredWeeks = computeCoveredWeeks(
+            startYear = tahun,
+            startMonth = bulan,
+            startWeek = mingguKe,
+            weekCount = weekCount
+        )
+
+        val existingKeys = infaqEntryDao.getSlotsForKk(kk.id)
+            .filter { it.entryId != existingEntry.id }
+            .map { WeekPeriod(tahun = it.tahun, bulan = it.bulan, mingguKe = it.mingguKe) }
+            .toSet()
+
+        val conflicts = coveredWeeks.filter { it in existingKeys }
+        if (conflicts.isNotEmpty()) {
+            return InfaqSaveResult.AlreadyPaidConflict(conflicts)
+        }
+
+        val cleanPetugasId = normalizeOfficerId(petugasId)
+        val cleanPetugasNama = petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME }
+
+        val updatedEntry = existingEntry.copy(
+            kkId = kk.id,
+            namaKk = kk.namaKk,
+            rt = kk.rt,
+            mingguKe = mingguKe,
+            bulan = bulan,
+            tahun = tahun,
+            jumlahMinggu = weekCount,
+            keteranganPeriode = formatInfaqPeriodSummary(coveredWeeks, jumlahSetor),
+            jumlahSetor = jumlahSetor,
+            petugasId = cleanPetugasId,
+            petugasNama = cleanPetugasNama
+        )
+
+        val slots = coveredWeeks.map { period ->
+            InfaqWeekSlotEntity(
+                entryId = existingEntry.id,
+                kkId = kk.id,
+                tahun = period.tahun,
+                bulan = period.bulan,
+                mingguKe = period.mingguKe
+            )
+        }
+
+        val updateResult = infaqEntryDao.updateEntryWithSlots(updatedEntry, slots)
+        return updateResult.fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is InfaqInsertOutcome.Inserted ->
+                        InfaqSaveResult.Success(entryId = outcome.entryId, coveredWeeks = coveredWeeks)
+                    is InfaqInsertOutcome.SlotConflict ->
+                        InfaqSaveResult.AlreadyPaidConflict(outcome.conflictingWeeks)
+                }
+            },
+            onFailure = { error ->
+                InfaqSaveResult.Error(
+                    friendlyFirestoreMessage(error, "Gagal memperbarui infaq ke server.")
+                )
+            }
+        )
+    }
+
     suspend fun deleteInfaqEntry(id: String): Result<Unit> {
         return infaqEntryDao.deleteEntryById(id)
     }
@@ -162,6 +276,25 @@ class PetugasRepository(
         )
     }
 
+    suspend fun updateDonatur(
+        existing: DonaturEntity,
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String
+    ): Result<Unit> {
+        return donaturDao.updateDonatur(
+            existing.copy(
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur.trim(),
+                asalAlamat = asalAlamat.trim(),
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan.trim()
+            )
+        )
+    }
+
     suspend fun deleteDonatur(id: String): Result<Unit> {
         return donaturDao.deleteDonaturById(id)
     }
@@ -182,6 +315,28 @@ class PetugasRepository(
                 jumlahSetor = jumlahSetor,
                 petugasId = normalizeOfficerId(petugasId),
                 petugasNama = petugasNama.trim().ifBlank { DEFAULT_OFFICER_1_NAME },
+                tandaTanganPenyetor = tandaTanganPenyetor,
+                tandaTanganPenerima = tandaTanganPenerima
+            )
+        )
+    }
+
+    suspend fun updateSetoran(
+        existing: SetoranEntity,
+        tanggalMillis: Long,
+        penerimaSetor: String,
+        jumlahSetor: Long,
+        tandaTanganPenyetor: String,
+        tandaTanganPenerima: String
+    ): Result<Unit> {
+        if (existing.verifiedByBendahara) {
+            return Result.failure(IllegalStateException("Setoran yang sudah diverifikasi Bendahara tidak dapat diedit."))
+        }
+        return setoranDao.updateSetoran(
+            existing.copy(
+                tanggalMillis = tanggalMillis,
+                penerimaSetor = penerimaSetor.trim(),
+                jumlahSetor = jumlahSetor,
                 tandaTanganPenyetor = tandaTanganPenyetor,
                 tandaTanganPenerima = tandaTanganPenerima
             )

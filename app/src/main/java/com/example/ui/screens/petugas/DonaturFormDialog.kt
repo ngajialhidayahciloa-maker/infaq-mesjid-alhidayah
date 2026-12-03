@@ -19,7 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.VolunteerActivism
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,12 +48,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.local.DonaturEntity
 import com.example.util.formatRupiah
 import com.example.util.formatTanggalOtomatis
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DonaturFormDialog(
+    initialDonatur: DonaturEntity? = null,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSave: (
         tanggalMillis: Long,
@@ -60,15 +67,20 @@ fun DonaturFormDialog(
         keterangan: String
     ) -> Unit
 ) {
-    val autoDateMillis by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
-    var namaDonatur by rememberSaveable { mutableStateOf("") }
-    var asalAlamat by rememberSaveable { mutableStateOf("") }
-    var amountInput by rememberSaveable { mutableStateOf("") }
-    var keterangan by rememberSaveable { mutableStateOf("") }
-    var errorResId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val formKey = initialDonatur?.id ?: "new_donatur"
+    val autoDateMillis by rememberSaveable(formKey) {
+        mutableLongStateOf(initialDonatur?.tanggalMillis ?: System.currentTimeMillis())
+    }
+    var namaDonatur by rememberSaveable(formKey) { mutableStateOf(initialDonatur?.namaDonatur.orEmpty()) }
+    var asalAlamat by rememberSaveable(formKey) { mutableStateOf(initialDonatur?.asalAlamat.orEmpty()) }
+    var amountInput by rememberSaveable(formKey) {
+        mutableStateOf(initialDonatur?.jumlahDonasi?.takeIf { it > 0L }?.toString().orEmpty())
+    }
+    var keterangan by rememberSaveable(formKey) { mutableStateOf(initialDonatur?.keterangan.orEmpty()) }
+    var errorResId by rememberSaveable(formKey) { mutableStateOf<Int?>(null) }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -93,14 +105,43 @@ fun DonaturFormDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.donatur_form_title),
+                        text = stringResource(
+                            if (initialDonatur != null) R.string.donatur_edit_form_title else R.string.donatur_form_title
+                        ),
                         style = MaterialTheme.typography.titleLarge
                     )
                     TextButton(
                         onClick = onDismiss,
+                        enabled = !isSaving,
                         modifier = Modifier.testTag("donatur_form_cancel_button")
                     ) {
                         Text(stringResource(R.string.action_cancel))
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
                 }
 
@@ -275,6 +316,7 @@ fun DonaturFormDialog(
 
                 Button(
                     onClick = {
+                        if (isSaving) return@Button
                         val amount = amountInput.toLongOrNull() ?: 0L
                         when {
                             namaDonatur.isBlank() -> errorResId = R.string.donatur_error_name
@@ -288,12 +330,27 @@ fun DonaturFormDialog(
                             )
                         }
                     },
+                    enabled = !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("donatur_form_save_button")
                 ) {
-                    Text(stringResource(R.string.donatur_save_button))
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.state_saving_infaq))
+                    } else {
+                        Text(
+                            stringResource(
+                                if (initialDonatur != null) R.string.action_save_changes else R.string.donatur_save_button
+                            )
+                        )
+                    }
                 }
             }
         }

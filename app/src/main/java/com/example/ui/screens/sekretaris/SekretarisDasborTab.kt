@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.VolunteerActivism
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,9 +49,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.KasActivityItem
 import com.example.ui.SekretarisUiState
+import com.example.ui.components.AutoFitCurrencyText
+import com.example.ui.components.RoleCustodyActionCard
 import com.example.util.formatRupiah
 import com.example.util.formatTanggalSingkat
 
@@ -58,11 +62,13 @@ import com.example.util.formatTanggalSingkat
 fun SekretarisDasborTab(
     uiState: SekretarisUiState,
     onOpenPinManager: () -> Unit = {},
+    onAddDonatur: () -> Unit = {},
+    onSetorKeBendahara: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -94,13 +100,16 @@ fun SekretarisDasborTab(
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(
+                        AutoFitCurrencyText(
                             text = formatRupiah(uiState.totalSaldoMasuk),
                             style = MaterialTheme.typography.headlineLarge.copy(
                                 fontWeight = FontWeight.Bold
                             ),
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.testTag("sek_dasbor_total_saldo_text")
+                            minFontSize = 18.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sek_dasbor_total_saldo_text")
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -173,13 +182,16 @@ fun SekretarisDasborTab(
                             color = contentColor.copy(alpha = 0.85f)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text(
+                        AutoFitCurrencyText(
                             text = formatRupiah(uiState.sisaSaldo),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontWeight = FontWeight.Bold
                             ),
                             color = contentColor,
-                            modifier = Modifier.testTag("sek_dasbor_sisa_saldo_text")
+                            minFontSize = 16.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sek_dasbor_sisa_saldo_text")
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -362,10 +374,11 @@ fun SekretarisDasborTab(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
-                                Text(
+                                AutoFitCurrencyText(
                                     text = formatRupiah(uiState.sudahDisetorPetugas),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -391,15 +404,49 @@ fun SekretarisDasborTab(
                                     color = labelColor.copy(alpha = 0.8f)
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
-                                Text(
+                                AutoFitCurrencyText(
                                     text = formatRupiah(uiState.belumDisetorPetugas),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = labelColor
+                                    color = labelColor,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
+
+        item {
+            FilledTonalButton(
+                onClick = onAddDonatur,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("sek_dasbor_add_donatur_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VolunteerActivism,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.action_add_donatur))
+            }
+        }
+
+        if (uiState.sekretarisCustody.totalTerkumpul > 0L || uiState.sekretarisCustody.totalDisetor > 0L) {
+            item {
+                RoleCustodyActionCard(
+                    title = stringResource(R.string.role_custody_sekretaris_title),
+                    summary = uiState.sekretarisCustody,
+                    onSetorClick = onSetorKeBendahara,
+                    buttonTestTag = "sek_dasbor_setor_bendahara_button",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                )
             }
         }
 
@@ -565,12 +612,11 @@ private fun DashboardMetricCard(
                 )
             }
 
-            Text(
+            AutoFitCurrencyText(
                 text = amount,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = amountColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.fillMaxWidth()
             )
 
             Text(

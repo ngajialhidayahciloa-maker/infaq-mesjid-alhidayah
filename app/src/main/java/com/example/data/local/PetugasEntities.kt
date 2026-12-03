@@ -13,6 +13,8 @@ data class KkEntity(
     @DocumentId val id: String = "",
     val namaKk: String = "",
     val rt: String = "",
+    val petugasId: String = "petugas_1",
+    val petugasNama: String = "Petugas 1",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

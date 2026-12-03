@@ -29,12 +29,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Store
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +98,7 @@ fun SekretarisPengeluaranTab(
     pendingPengeluaranTotal: Long,
     pendingPengeluaranCount: Int,
     sisaSaldo: Long,
+    onEditPengeluaran: (PengeluaranEntity) -> Unit = {},
     onDeletePengeluaran: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -304,6 +309,7 @@ fun SekretarisPengeluaranTab(
             items(filteredEntries, key = { it.id }) { item ->
                 PengeluaranEntryCard(
                     item = item,
+                    onEdit = { onEditPengeluaran(item) },
                     onDelete = { pendingDeletePengeluaran = item },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -331,6 +337,7 @@ fun SekretarisPengeluaranTab(
 @Composable
 private fun PengeluaranEntryCard(
     item: PengeluaranEntity,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -431,15 +438,29 @@ private fun PengeluaranEntryCard(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.error
                 )
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.sek_pengeluaran_delete_desc),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("edit_sek_pengeluaran_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.action_edit),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.sek_pengeluaran_delete_desc),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -498,6 +519,9 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 @Composable
 fun InputPengeluaranDialog(
     currentSisaSaldo: Long,
+    initialItem: PengeluaranEntity? = null,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSave: (
         tanggalMillis: Long,
@@ -508,19 +532,36 @@ fun InputPengeluaranDialog(
         keterangan: String
     ) -> Unit
 ) {
-    val autoDateMillis by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
-    var selectedCategory by rememberSaveable { mutableStateOf(PENGELUARAN_CATEGORIES.first()) }
-    var uraian by rememberSaveable { mutableStateOf("") }
-    var penerima by rememberSaveable { mutableStateOf("") }
-    var amountInput by rememberSaveable { mutableStateOf("") }
-    var keterangan by rememberSaveable { mutableStateOf("") }
-    var errorResId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val formKey = initialItem?.id ?: "new"
+    val isEditMode = initialItem != null
+    val autoDateMillis by rememberSaveable(formKey) {
+        mutableLongStateOf(initialItem?.tanggalMillis ?: System.currentTimeMillis())
+    }
+    var selectedCategory by rememberSaveable(formKey) {
+        mutableStateOf(
+            initialItem?.kategori?.takeIf { it.isNotBlank() } ?: PENGELUARAN_CATEGORIES.first()
+        )
+    }
+    var uraian by rememberSaveable(formKey) { mutableStateOf(initialItem?.uraian.orEmpty()) }
+    var penerima by rememberSaveable(formKey) { mutableStateOf(initialItem?.penerima.orEmpty()) }
+    var amountInput by rememberSaveable(formKey) {
+        mutableStateOf(initialItem?.jumlah?.takeIf { it > 0L }?.toString().orEmpty())
+    }
+    var keterangan by rememberSaveable(formKey) { mutableStateOf(initialItem?.keterangan.orEmpty()) }
+    var errorResId by rememberSaveable(formKey) { mutableStateOf<Int?>(null) }
 
+    val effectiveSisaSaldo = if (
+        initialItem != null && initialItem.statusPersetujuan == STATUS_PENGELUARAN_DISETUJUI
+    ) {
+        currentSisaSaldo + initialItem.jumlah
+    } else {
+        currentSisaSaldo
+    }
     val parsedAmount = amountInput.toLongOrNull() ?: 0L
-    val exceedsBalance = parsedAmount > 0L && parsedAmount > currentSisaSaldo
+    val exceedsBalance = parsedAmount > 0L && parsedAmount > effectiveSisaSaldo
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -545,14 +586,47 @@ fun InputPengeluaranDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.sek_pengeluaran_form_title),
+                        text = stringResource(
+                            if (isEditMode) {
+                                R.string.sek_pengeluaran_edit_form_title
+                            } else {
+                                R.string.sek_pengeluaran_form_title
+                            }
+                        ),
                         style = MaterialTheme.typography.titleLarge
                     )
                     TextButton(
                         onClick = onDismiss,
+                        enabled = !isSaving,
                         modifier = Modifier.testTag("sek_pengeluaran_cancel_button")
                     ) {
                         Text(stringResource(R.string.action_cancel))
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
                 }
 
@@ -584,6 +658,33 @@ fun InputPengeluaranDialog(
                                 text = formatTanggalOtomatis(autoDateMillis),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
+                if (initialItem != null && initialItem.statusPersetujuan != STATUS_PENGELUARAN_MENUNGGU) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.sek_pengeluaran_edit_reset_notice),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                     }
@@ -679,7 +780,7 @@ fun InputPengeluaranDialog(
                             Text(
                                 text = stringResource(
                                     R.string.sek_pengeluaran_over_balance_warn,
-                                    formatRupiah(currentSisaSaldo)
+                                    formatRupiah(effectiveSisaSaldo)
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -710,11 +811,12 @@ fun InputPengeluaranDialog(
 
                 Button(
                     onClick = {
+                        if (isSaving) return@Button
                         when {
                             uraian.isBlank() -> errorResId = R.string.sek_pengeluaran_error_uraian
                             parsedAmount <= 0L -> errorResId = R.string.sek_pengeluaran_error_jumlah
                             else -> onSave(
-                                System.currentTimeMillis(),
+                                if (isEditMode) autoDateMillis else System.currentTimeMillis(),
                                 selectedCategory,
                                 uraian.trim(),
                                 penerima.trim(),
@@ -723,12 +825,31 @@ fun InputPengeluaranDialog(
                             )
                         }
                     },
+                    enabled = !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("sek_pengeluaran_save_button")
                 ) {
-                    Text(stringResource(R.string.sek_pengeluaran_save_submit))
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.state_saving_infaq))
+                    } else {
+                        Text(
+                            stringResource(
+                                if (isEditMode) {
+                                    R.string.action_save_changes
+                                } else {
+                                    R.string.sek_pengeluaran_save_submit
+                                }
+                            )
+                        )
+                    }
                 }
             }
         }

@@ -67,16 +67,27 @@ service cloud.firestore {
              request.auth.uid in data.memberUids &&
              isValidCreateTimestamps(data) &&
              isParentMasjidMember(masjidId) &&
-             data.memberUids == masjidDoc(masjidId).memberUids;
+             (data.memberUids == masjidDoc(masjidId).memberUids ||
+              (data.memberUids.hasAll(masjidDoc(masjidId).memberUids) &&
+               masjidDoc(masjidId).memberUids.hasAll(data.memberUids)));
     }
 
     function isValidMemberSyncUpdate(masjidId, data, prev) {
       return request.auth.uid in prev.memberUids &&
              isParentMasjidMember(masjidId) &&
              isValidMemberUids(data.memberUids) &&
-             data.memberUids == masjidDoc(masjidId).memberUids &&
+             (data.memberUids == masjidDoc(masjidId).memberUids ||
+              (data.memberUids.hasAll(masjidDoc(masjidId).memberUids) &&
+               masjidDoc(masjidId).memberUids.hasAll(data.memberUids))) &&
              isValidUpdateTimestamps(data, prev) &&
              data.diff(prev).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+    }
+
+    function isValidMemberEditMeta(masjidId, data, prev) {
+      return request.auth.uid in prev.memberUids &&
+             isParentMasjidMember(masjidId) &&
+             data.memberUids == prev.memberUids &&
+             isValidUpdateTimestamps(data, prev);
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
@@ -115,7 +126,9 @@ service cloud.firestore {
 
     function isValidKkRecord(data) {
       return isBoundedString(data.namaKk, 1, 100) &&
-             isBoundedString(data.rt, 1, 20);
+             isBoundedString(data.rt, 1, 20) &&
+             (!('petugasId' in data) || isBoundedString(data.petugasId, 1, 40)) &&
+             (!('petugasNama' in data) || isBoundedString(data.petugasNama, 1, 60));
     }
 
     function isValidInfaqEntryRecord(data) {
@@ -277,7 +290,7 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          incoming().keys().hasAll(['masjidId', 'createdByUid', 'memberUids', 'namaKk', 'rt', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'namaKk', 'rt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['masjidId', 'createdByUid', 'memberUids', 'namaKk', 'rt', 'petugasId', 'petugasNama', 'createdAt', 'updatedAt']) &&
                          isValidKkRecord(incoming()) &&
                          isValidSharedCreateMeta(masjidId, kkId, incoming());
 
@@ -286,7 +299,13 @@ service cloud.firestore {
                          incoming().masjidId == existing().masjidId &&
                          incoming().createdByUid == existing().createdByUid &&
                          isValidKkRecord(incoming()) &&
-                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+                         (
+                           // Action: Member edits KK details or reassigns handler between Petugas 1 and Petugas 2
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['namaKk', 'rt', 'petugasId', 'petugasNama', 'updatedAt'])) ||
+                           // Action: Member list sync
+                           isValidMemberSyncUpdate(masjidId, incoming(), existing())
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(masjidId) &&
@@ -310,7 +329,14 @@ service cloud.firestore {
                          incoming().masjidId == existing().masjidId &&
                          incoming().createdByUid == existing().createdByUid &&
                          isValidInfaqEntryRecord(incoming()) &&
-                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+                         (
+                           // Action: Member edits saved Infaq entry details/nominal/period
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
+                            incoming().recordedAtMillis == existing().recordedAtMillis &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['kkId', 'namaKk', 'rt', 'mingguKe', 'bulan', 'tahun', 'jumlahMinggu', 'keteranganPeriode', 'jumlahSetor', 'petugasId', 'petugasNama', 'updatedAt'])) ||
+                           // Action: Member list sync
+                           isValidMemberSyncUpdate(masjidId, incoming(), existing())
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(masjidId) &&
@@ -358,7 +384,15 @@ service cloud.firestore {
                          incoming().masjidId == existing().masjidId &&
                          incoming().createdByUid == existing().createdByUid &&
                          isValidDonaturRecord(incoming()) &&
-                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+                         (
+                           // Action: Member edits saved Donatur record
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
+                            incoming().petugasId == existing().petugasId &&
+                            incoming().petugasNama == existing().petugasNama &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['tanggalMillis', 'namaDonatur', 'asalAlamat', 'jumlahDonasi', 'keterangan', 'updatedAt'])) ||
+                           // Action: Member list sync
+                           isValidMemberSyncUpdate(masjidId, incoming(), existing())
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(masjidId) &&
@@ -385,11 +419,16 @@ service cloud.firestore {
                          incoming().createdByUid == existing().createdByUid &&
                          isValidSetoranRecord(incoming()) &&
                          (
+                           // Action: Member edits unverified cash deposit before Bendahara ACC
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
+                            existing().verifiedByBendahara == false &&
+                            incoming().verifiedByBendahara == false &&
+                            !('verifiedAtMillis' in incoming()) &&
+                            incoming().petugasId == existing().petugasId &&
+                            incoming().petugasNama == existing().petugasNama &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['tanggalMillis', 'penerimaSetor', 'jumlahSetor', 'tandaTanganPenyetor', 'tandaTanganPenerima', 'updatedAt'])) ||
                            // Action: Bendahara verifies or cancels verification of cash deposit
-                           (request.auth.uid in existing().memberUids &&
-                            isParentMasjidMember(masjidId) &&
-                            incoming().memberUids == existing().memberUids &&
-                            isValidUpdateTimestamps(incoming(), existing()) &&
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['verifiedByBendahara', 'verifiedAtMillis', 'catatanBendahara', 'updatedAt'])) ||
                            // Action: Member list sync
                            isValidMemberSyncUpdate(masjidId, incoming(), existing())
@@ -417,7 +456,13 @@ service cloud.firestore {
                          incoming().masjidId == existing().masjidId &&
                          incoming().createdByUid == existing().createdByUid &&
                          isValidPemasukanLainRecord(incoming()) &&
-                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+                         (
+                           // Action: Member edits saved Pemasukan Lain record
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['tanggalMillis', 'sumber', 'jumlah', 'keterangan', 'updatedAt'])) ||
+                           // Action: Member list sync
+                           isValidMemberSyncUpdate(masjidId, incoming(), existing())
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(masjidId) &&
@@ -444,11 +489,14 @@ service cloud.firestore {
                          incoming().createdByUid == existing().createdByUid &&
                          isValidPengeluaranRecord(incoming()) &&
                          (
+                           // Action: Member edits Pengeluaran details and resets approval status to MENUNGGU
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
+                            incoming().statusPersetujuan == 'MENUNGGU' &&
+                            !('disetujuiAtMillis' in incoming()) &&
+                            incoming().catatanKetua == '' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['tanggalMillis', 'kategori', 'uraian', 'penerima', 'jumlah', 'keterangan', 'statusPersetujuan', 'disetujuiAtMillis', 'catatanKetua', 'updatedAt'])) ||
                            // Action: Ketua Panitia approves, rejects, or resets status to pending
-                           (request.auth.uid in existing().memberUids &&
-                            isParentMasjidMember(masjidId) &&
-                            incoming().memberUids == existing().memberUids &&
-                            isValidUpdateTimestamps(incoming(), existing()) &&
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['statusPersetujuan', 'disetujuiAtMillis', 'catatanKetua', 'updatedAt'])) ||
                            // Action: Member list sync
                            isValidMemberSyncUpdate(masjidId, incoming(), existing())
@@ -476,7 +524,13 @@ service cloud.firestore {
                          incoming().masjidId == existing().masjidId &&
                          incoming().createdByUid == existing().createdByUid &&
                          isValidAnggaranPosRecord(incoming()) &&
-                         isValidMemberSyncUpdate(masjidId, incoming(), existing());
+                         (
+                           // Action: Member edits saved Anggaran RAB target
+                           (isValidMemberEditMeta(masjidId, incoming(), existing()) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['namaPos', 'kategoriTerkait', 'targetDana', 'catatan', 'updatedAt'])) ||
+                           // Action: Member list sync
+                           isValidMemberSyncUpdate(masjidId, incoming(), existing())
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(masjidId) &&

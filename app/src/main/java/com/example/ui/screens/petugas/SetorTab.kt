@@ -24,10 +24,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SetoranEntity
 import com.example.data.remote.OfficerCustodySummary
+import com.example.ui.components.AutoFitCurrencyText
 import com.example.ui.components.DeleteConfirmationDialog
 import com.example.ui.components.SignatureBoxButton
 import com.example.ui.components.SignatureCaptureDialog
@@ -82,8 +86,11 @@ fun SetorTab(
         penerimaSetor: String,
         jumlahSetor: Long,
         tandaTanganPenyetor: String,
-        tandaTanganPenerima: String
+        tandaTanganPenerima: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
     ) -> Unit,
+    onEditSetoran: (SetoranEntity) -> Unit,
     onDeleteSetoran: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -93,6 +100,8 @@ fun SetorTab(
     var depositorSignature by rememberSaveable { mutableStateOf("") }
     var receiverSignature by rememberSaveable { mutableStateOf("") }
     var errorResId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var isSavingSetoran by rememberSaveable { mutableStateOf(false) }
+    var serverErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var activeSignatureTarget by rememberSaveable { mutableStateOf<SignatureTarget?>(null) }
     var pendingDeleteSetoran by remember { mutableStateOf<SetoranEntity?>(null) }
 
@@ -344,6 +353,32 @@ fun SetorTab(
                         }
                     }
 
+                    if (!serverErrorMessage.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = serverErrorMessage!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+
                     if (errorResId != null) {
                         Text(
                             text = stringResource(errorResId!!),
@@ -355,6 +390,7 @@ fun SetorTab(
 
                     Button(
                         onClick = {
+                            if (isSavingSetoran) return@Button
                             val amount = amountInput.toLongOrNull() ?: 0L
                             when {
                                 receiverName.isBlank() -> errorResId = R.string.setor_error_receiver
@@ -362,29 +398,50 @@ fun SetorTab(
                                 depositorSignature.isBlank() -> errorResId = R.string.setor_error_sig_depositor
                                 receiverSignature.isBlank() -> errorResId = R.string.setor_error_sig_receiver
                                 else -> {
+                                    isSavingSetoran = true
+                                    serverErrorMessage = null
                                     val submitTime = System.currentTimeMillis()
                                     onSaveSetoran(
                                         submitTime,
                                         receiverName.trim(),
                                         amount,
                                         depositorSignature,
-                                        receiverSignature
+                                        receiverSignature,
+                                        {
+                                            isSavingSetoran = false
+                                            serverErrorMessage = null
+                                            autoDateMillis = System.currentTimeMillis()
+                                            receiverName = ""
+                                            amountInput = ""
+                                            depositorSignature = ""
+                                            receiverSignature = ""
+                                            errorResId = null
+                                        },
+                                        { err ->
+                                            isSavingSetoran = false
+                                            serverErrorMessage = err
+                                        }
                                     )
-                                    autoDateMillis = System.currentTimeMillis()
-                                    receiverName = ""
-                                    amountInput = ""
-                                    depositorSignature = ""
-                                    receiverSignature = ""
-                                    errorResId = null
                                 }
                             }
                         },
+                        enabled = !isSavingSetoran,
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
                             .testTag("setor_submit_button")
                     ) {
-                        Text(stringResource(R.string.setor_submit_button))
+                        if (isSavingSetoran) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.state_saving_infaq))
+                        } else {
+                            Text(stringResource(R.string.setor_submit_button))
+                        }
                     }
                 }
             }
@@ -445,6 +502,7 @@ fun SetorTab(
             items(history, key = { it.id }) { item ->
                 SetoranHistoryCard(
                     item = item,
+                    onEdit = { onEditSetoran(item) },
                     onDelete = { pendingDeleteSetoran = item },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -524,14 +582,15 @@ private fun SummaryStatCard(
                 }
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
+            AutoFitCurrencyText(
                 text = value,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = if (highlighted) {
                     MaterialTheme.colorScheme.onTertiaryContainer
                 } else {
                     MaterialTheme.colorScheme.onPrimaryContainer
-                }
+                },
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -540,6 +599,7 @@ private fun SummaryStatCard(
 @Composable
 private fun SetoranHistoryCard(
     item: SetoranEntity,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -597,9 +657,25 @@ private fun SetoranHistoryCard(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
+                    if (!item.verifiedByBendahara) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("edit_setoran_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.action_edit),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("delete_setoran_${item.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
@@ -688,48 +764,95 @@ private fun OfficerCustodyBreakdownCard(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 summaries.forEach { summary ->
+                    val hasHeld = summary.kasDiTangan > 0L
                     Surface(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        color = if (summary.kasDiTangan > 0L) {
+                        color = if (hasHeld) {
                             MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
                         } else {
                             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                         }
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = summary.officerName,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
-                                text = "${stringResource(R.string.petugas_custody_held)}: ${formatRupiah(summary.kasDiTangan)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary
+                            SetorOfficerAmountLine(
+                                label = stringResource(R.string.petugas_custody_held),
+                                value = formatRupiah(summary.kasDiTangan),
+                                valueColor = if (hasHeld) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                emphasized = true
                             )
-                            Text(
-                                text = "${stringResource(R.string.petugas_custody_collected)}: ${formatRupiah(summary.totalTerkumpul)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            SetorOfficerAmountLine(
+                                label = stringResource(R.string.petugas_custody_collected),
+                                value = formatRupiah(summary.totalTerkumpul),
+                                valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                emphasized = false
                             )
-                            Text(
-                                text = "${stringResource(R.string.petugas_custody_deposited)}: ${formatRupiah(summary.totalDisetor)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            SetorOfficerAmountLine(
+                                label = stringResource(R.string.petugas_custody_deposited),
+                                value = formatRupiah(summary.totalDisetor),
+                                valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                emphasized = false
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SetorOfficerAmountLine(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color,
+    emphasized: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = if (emphasized) {
+                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
+            color = if (emphasized) valueColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        AutoFitCurrencyText(
+            text = value,
+            style = if (emphasized) {
+                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            } else {
+                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            },
+            color = valueColor,
+            textAlign = TextAlign.End,
+            contentAlignment = Alignment.CenterEnd
+        )
     }
 }

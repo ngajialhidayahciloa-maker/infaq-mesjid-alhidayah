@@ -267,7 +267,8 @@ private fun AlHidayahCloudRoot(
                         donaturDao = dataSource,
                         setoranDao = dataSource,
                         pemasukanLainDao = dataSource,
-                        pengeluaranDao = dataSource
+                        pengeluaranDao = dataSource,
+                        kkDao = dataSource
                     )
                 }
                 val bendaharaRepository = remember(dataSource) {

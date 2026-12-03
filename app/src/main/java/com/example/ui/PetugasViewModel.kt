@@ -18,10 +18,16 @@ import com.example.data.remote.DEFAULT_OFFICER_2_NAME
 import com.example.data.remote.MasjidWorkspace
 import com.example.data.remote.MasjidWorkspaceRepository
 import com.example.data.remote.OFFICER_1_ID
+import com.example.data.remote.OFFICER_2_ID
 import com.example.data.remote.OfficerCustodySummary
 import com.example.data.remote.computeOfficerCustodySummaries
 import com.example.data.remote.extractFirestoreException
 import com.example.data.remote.friendlyFirestoreMessage
+import com.example.data.remote.isOfficerCollectorId
+import com.example.data.remote.normalizeOfficerId
+import com.example.util.WeekPeriod
+import com.example.util.buildPaidPeriodsByKkId
+import com.example.util.currentWeekPeriod
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,13 +62,19 @@ data class PetugasUiState(
     val activeOfficerId: String = OFFICER_1_ID,
     val officer1Name: String = DEFAULT_OFFICER_1_NAME,
     val officer2Name: String = DEFAULT_OFFICER_2_NAME,
-    val officerCustodySummaries: List<OfficerCustodySummary> = emptyList()
+    val officerCustodySummaries: List<OfficerCustodySummary> = emptyList(),
+    val currentWeekPeriod: WeekPeriod = currentWeekPeriod(),
+    val paidPeriodsByKkId: Map<String, Set<WeekPeriod>> = emptyMap()
 ) {
     val activeOfficerName: String
-        get() = when (activeOfficerId) {
-            "petugas_2" -> officer2Name.ifBlank { DEFAULT_OFFICER_2_NAME }
+        get() = resolveOfficerName(activeOfficerId)
+
+    fun resolveOfficerName(officerId: String): String {
+        return when (normalizeOfficerId(officerId)) {
+            OFFICER_2_ID -> officer2Name.ifBlank { DEFAULT_OFFICER_2_NAME }
             else -> officer1Name.ifBlank { DEFAULT_OFFICER_1_NAME }
         }
+    }
 
     val activeOfficerCustody: OfficerCustodySummary?
         get() = officerCustodySummaries.firstOrNull { it.officerId == activeOfficerId }
@@ -122,19 +134,25 @@ class PetugasViewModel(
             donaturEntries = bundle.donaturEntries,
             setoranHistory = bundle.setoranHistory
         )
+        val activeCurrentWeek = currentWeekPeriod()
+        val paidMap = buildPaidPeriodsByKkId(bundle.paidWeekSlots)
+        val officerDonaturEntries = bundle.donaturEntries.filter { isOfficerCollectorId(it.petugasId) }
+        val officerSetoranHistory = bundle.setoranHistory.filter { isOfficerCollectorId(it.petugasId) }
         PetugasUiState(
             kkList = bundle.kkList,
             infaqEntries = bundle.infaqEntries,
             paidWeekSlots = bundle.paidWeekSlots,
-            donaturEntries = bundle.donaturEntries,
-            setoranHistory = bundle.setoranHistory,
+            donaturEntries = officerDonaturEntries,
+            setoranHistory = officerSetoranHistory,
             totalInfaqKk = bundle.infaqEntries.sumOf { it.jumlahSetor },
-            totalDonatur = bundle.donaturEntries.sumOf { it.jumlahDonasi },
-            totalSudahDisetor = bundle.setoranHistory.sumOf { it.jumlahSetor },
+            totalDonatur = officerDonaturEntries.sumOf { it.jumlahDonasi },
+            totalSudahDisetor = officerSetoranHistory.sumOf { it.jumlahSetor },
             activeOfficerId = officerId,
             officer1Name = officer1Name,
             officer2Name = officer2Name,
-            officerCustodySummaries = summaries
+            officerCustodySummaries = summaries,
+            currentWeekPeriod = activeCurrentWeek,
+            paidPeriodsByKkId = paidMap
         )
     }.catch { error ->
         val firestoreError = extractFirestoreException(error)
@@ -155,10 +173,16 @@ class PetugasViewModel(
     fun updateOfficerNames(
         officer1Name: String,
         officer2Name: String,
+        onError: (String) -> Unit = {},
         onComplete: () -> Unit = {}
     ) {
-        val repo = workspaceRepository ?: return
-        if (masjidId.isBlank()) return
+        val repo = workspaceRepository
+        if (repo == null || masjidId.isBlank()) {
+            val msg = "Ruang kerja masjid belum siap."
+            _errorMessage.value = msg
+            onError(msg)
+            return
+        }
         viewModelScope.launch {
             repo.updateOfficerNames(
                 masjidId = masjidId,
@@ -168,21 +192,122 @@ class PetugasViewModel(
                 _snackbarMessageRes.value = R.string.petugas_officer_names_saved
                 onComplete()
             }.onFailure { error ->
-                _errorMessage.value = friendlyFirestoreMessage(error, "Gagal memperbarui nama petugas.")
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui nama petugas.")
+                _errorMessage.value = friendly
+                onError(friendly)
             }
         }
     }
 
-    fun addKk(namaKk: String, rt: String, onComplete: () -> Unit = {}) {
+    fun addKk(
+        namaKk: String,
+        rt: String,
+        petugasId: String = uiState.value.activeOfficerId,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val currentState = uiState.value
+        val cleanOfficerId = normalizeOfficerId(petugasId)
+        val officerName = currentState.resolveOfficerName(cleanOfficerId)
         viewModelScope.launch {
-            repository.addKk(namaKk = namaKk, rt = rt)
-                .onSuccess {
-                    _snackbarMessageRes.value = R.string.kk_saved_message
-                    onComplete()
-                }
-                .onFailure { error ->
-                    _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menyimpan data KK.")
-                }
+            repository.addKk(
+                namaKk = namaKk,
+                rt = rt,
+                petugasId = cleanOfficerId,
+                petugasNama = officerName
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.kk_saved_message
+                onSuccess()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan data KK.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun addKk(
+        namaKk: String,
+        rt: String,
+        petugasId: String,
+        onComplete: () -> Unit
+    ) {
+        addKk(
+            namaKk = namaKk,
+            rt = rt,
+            petugasId = petugasId,
+            onSuccess = onComplete,
+            onError = {}
+        )
+    }
+
+    fun updateKk(
+        existing: KkEntity,
+        namaKk: String,
+        rt: String,
+        petugasId: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        if (existing.id.isBlank()) {
+            val msg = "ID data KK tidak valid."
+            _errorMessage.value = msg
+            onError(msg)
+            return
+        }
+        val currentState = uiState.value
+        val cleanOfficerId = normalizeOfficerId(petugasId)
+        val officerName = currentState.resolveOfficerName(cleanOfficerId)
+        viewModelScope.launch {
+            repository.updateKk(
+                id = existing.id,
+                namaKk = namaKk,
+                rt = rt,
+                petugasId = cleanOfficerId,
+                petugasNama = officerName
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onSuccess()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui data KK.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateKk(
+        existing: KkEntity,
+        namaKk: String,
+        rt: String,
+        petugasId: String,
+        onComplete: () -> Unit
+    ) {
+        updateKk(
+            existing = existing,
+            namaKk = namaKk,
+            rt = rt,
+            petugasId = petugasId,
+            onSuccess = onComplete,
+            onError = {}
+        )
+    }
+
+    fun reassignKkOfficer(kk: KkEntity, targetOfficerId: String) {
+        if (kk.id.isBlank()) return
+        val currentState = uiState.value
+        val cleanTargetId = normalizeOfficerId(targetOfficerId)
+        val targetName = currentState.resolveOfficerName(cleanTargetId)
+        viewModelScope.launch {
+            repository.updateKkOfficer(
+                id = kk.id,
+                petugasId = cleanTargetId,
+                petugasNama = targetName
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.kk_officer_updated_message
+            }.onFailure { error ->
+                _errorMessage.value = friendlyFirestoreMessage(error, "Gagal memindahkan pegangan KK.")
+            }
         }
     }
 
@@ -229,6 +354,33 @@ class PetugasViewModel(
         }
     }
 
+    fun updateInfaqEntry(
+        existingEntry: InfaqEntryEntity,
+        kk: KkEntity,
+        mingguKe: Int,
+        bulan: Int,
+        tahun: Int,
+        jumlahSetor: Long,
+        onResult: (InfaqSaveResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.updateInfaqEntry(
+                existingEntry = existingEntry,
+                kk = kk,
+                mingguKe = mingguKe,
+                bulan = bulan,
+                tahun = tahun,
+                jumlahSetor = jumlahSetor
+            )
+            when (result) {
+                is InfaqSaveResult.Success -> _snackbarMessageRes.value = R.string.edit_success_synced
+                is InfaqSaveResult.Error -> _errorMessage.value = result.message
+                else -> Unit
+            }
+            onResult(result)
+        }
+    }
+
     fun deleteInfaqEntry(id: String) {
         if (id.isBlank() || !inFlightDeleteIds.add("infaq_$id")) return
         viewModelScope.launch {
@@ -250,6 +402,7 @@ class PetugasViewModel(
         asalAlamat: String,
         jumlahDonasi: Long,
         keterangan: String,
+        onError: (String) -> Unit = {},
         onComplete: () -> Unit = {}
     ) {
         val currentState = uiState.value
@@ -266,7 +419,38 @@ class PetugasViewModel(
                 _snackbarMessageRes.value = R.string.donatur_saved_message
                 onComplete()
             }.onFailure { error ->
-                _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menyimpan data donatur.")
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateDonatur(
+        existing: DonaturEntity,
+        tanggalMillis: Long,
+        namaDonatur: String,
+        asalAlamat: String,
+        jumlahDonasi: Long,
+        keterangan: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateDonatur(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                namaDonatur = namaDonatur,
+                asalAlamat = asalAlamat,
+                jumlahDonasi = jumlahDonasi,
+                keterangan = keterangan
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui data donatur.")
+                _errorMessage.value = friendly
+                onError(friendly)
             }
         }
     }
@@ -292,6 +476,7 @@ class PetugasViewModel(
         jumlahSetor: Long,
         tandaTanganPenyetor: String,
         tandaTanganPenerima: String,
+        onError: (String) -> Unit = {},
         onComplete: () -> Unit = {}
     ) {
         val currentState = uiState.value
@@ -308,7 +493,38 @@ class PetugasViewModel(
                 _snackbarMessageRes.value = R.string.setoran_saved_message
                 onComplete()
             }.onFailure { error ->
-                _errorMessage.value = friendlyFirestoreMessage(error, "Gagal menyimpan setoran.")
+                val friendly = friendlyFirestoreMessage(error, "Gagal menyimpan setoran.")
+                _errorMessage.value = friendly
+                onError(friendly)
+            }
+        }
+    }
+
+    fun updateSetoran(
+        existing: SetoranEntity,
+        tanggalMillis: Long,
+        penerimaSetor: String,
+        jumlahSetor: Long,
+        tandaTanganPenyetor: String,
+        tandaTanganPenerima: String,
+        onError: (String) -> Unit = {},
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateSetoran(
+                existing = existing,
+                tanggalMillis = tanggalMillis,
+                penerimaSetor = penerimaSetor,
+                jumlahSetor = jumlahSetor,
+                tandaTanganPenyetor = tandaTanganPenyetor,
+                tandaTanganPenerima = tandaTanganPenerima
+            ).onSuccess {
+                _snackbarMessageRes.value = R.string.edit_success_synced
+                onComplete()
+            }.onFailure { error ->
+                val friendly = friendlyFirestoreMessage(error, "Gagal memperbarui data setoran.")
+                _errorMessage.value = friendly
+                onError(friendly)
             }
         }
     }

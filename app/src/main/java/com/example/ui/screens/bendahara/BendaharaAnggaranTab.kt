@@ -26,7 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Architecture
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.local.AnggaranPosEntity
 import com.example.ui.AnggaranProgressItem
 import com.example.ui.BendaharaUiState
 import com.example.ui.components.DeleteConfirmationDialog
@@ -82,6 +86,7 @@ private val ANGGARAN_NAME_SUGGESTIONS = listOf(
 @Composable
 fun BendaharaAnggaranTab(
     uiState: BendaharaUiState,
+    onEditAnggaranPos: (AnggaranPosEntity) -> Unit = {},
     onDeleteAnggaranPos: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -238,6 +243,7 @@ fun BendaharaAnggaranTab(
             items(uiState.anggaranList, key = { it.entity.id }) { item ->
                 AnggaranPosCard(
                     item = item,
+                    onEdit = { onEditAnggaranPos(item.entity) },
                     onDelete = { pendingDeleteAnggaran = item },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -265,6 +271,7 @@ fun BendaharaAnggaranTab(
 @Composable
 private fun AnggaranPosCard(
     item: AnggaranProgressItem,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -317,15 +324,29 @@ private fun AnggaranPosCard(
                     }
                 }
 
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.ben_anggaran_delete_desc),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("edit_ben_anggaran_${entity.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.action_edit),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.ben_anggaran_delete_desc),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -369,17 +390,28 @@ private fun AnggaranPosCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InputAnggaranPosDialog(
+    initialItem: AnggaranPosEntity? = null,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSave: (namaPos: String, kategoriTerkait: String, targetDana: Long, catatan: String) -> Unit
 ) {
-    var namaPos by rememberSaveable { mutableStateOf("") }
-    var selectedCategory by rememberSaveable { mutableStateOf(ANGGARAN_CATEGORIES.first()) }
-    var targetInput by rememberSaveable { mutableStateOf("") }
-    var catatan by rememberSaveable { mutableStateOf("") }
-    var errorResId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val formKey = initialItem?.id ?: "new"
+    val isEditMode = initialItem != null
+    var namaPos by rememberSaveable(formKey) { mutableStateOf(initialItem?.namaPos.orEmpty()) }
+    var selectedCategory by rememberSaveable(formKey) {
+        mutableStateOf(
+            initialItem?.kategoriTerkait?.takeIf { it.isNotBlank() } ?: ANGGARAN_CATEGORIES.first()
+        )
+    }
+    var targetInput by rememberSaveable(formKey) {
+        mutableStateOf(initialItem?.targetDana?.takeIf { it > 0L }?.toString().orEmpty())
+    }
+    var catatan by rememberSaveable(formKey) { mutableStateOf(initialItem?.catatan.orEmpty()) }
+    var errorResId by rememberSaveable(formKey) { mutableStateOf<Int?>(null) }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -404,14 +436,47 @@ fun InputAnggaranPosDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.ben_anggaran_form_title),
+                        text = stringResource(
+                            if (isEditMode) {
+                                R.string.ben_anggaran_edit_form_title
+                            } else {
+                                R.string.ben_anggaran_form_title
+                            }
+                        ),
                         style = MaterialTheme.typography.titleLarge
                     )
                     TextButton(
                         onClick = onDismiss,
+                        enabled = !isSaving,
                         modifier = Modifier.testTag("ben_anggaran_cancel_button")
                     ) {
                         Text(stringResource(R.string.action_cancel))
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
                 }
 
@@ -512,6 +577,7 @@ fun InputAnggaranPosDialog(
 
                 Button(
                     onClick = {
+                        if (isSaving) return@Button
                         val parsedTarget = targetInput.toLongOrNull() ?: 0L
                         when {
                             namaPos.isBlank() -> errorResId = R.string.ben_anggaran_error_nama
@@ -524,12 +590,31 @@ fun InputAnggaranPosDialog(
                             )
                         }
                     },
+                    enabled = !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("ben_anggaran_save_button")
                 ) {
-                    Text(stringResource(R.string.ben_anggaran_save_button))
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.state_saving_infaq))
+                    } else {
+                        Text(
+                            stringResource(
+                                if (isEditMode) {
+                                    R.string.action_save_changes
+                                } else {
+                                    R.string.ben_anggaran_save_button
+                                }
+                            )
+                        )
+                    }
                 }
             }
         }

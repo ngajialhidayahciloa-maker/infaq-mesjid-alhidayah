@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCard
 import androidx.compose.material.icons.rounded.Architecture
 import androidx.compose.material.icons.rounded.Groups
@@ -27,11 +28,14 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VolunteerActivism
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,21 +45,27 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.PengurusUiState
+import com.example.ui.components.AutoFitCurrencyText
+import com.example.ui.components.RoleCustodyActionCard
 import com.example.util.formatRupiah
 import com.example.util.monthName
 
 @Composable
 fun PengurusRingkasanTab(
     uiState: PengurusUiState,
+    onAddDonatur: () -> Unit = {},
+    onSetorKeBendahara: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -88,6 +98,68 @@ fun PengurusRingkasanTab(
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )
                 }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onAddDonatur,
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("peng_add_donatur_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VolunteerActivism,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_add_donatur),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSetorKeBendahara,
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("peng_setor_bendahara_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_setor_bendahara),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (uiState.pengurusCustody.totalTerkumpul > 0L || uiState.pengurusCustody.totalDisetor > 0L) {
+            item {
+                RoleCustodyActionCard(
+                    title = stringResource(R.string.role_custody_pengurus_title),
+                    summary = uiState.pengurusCustody,
+                    onSetorClick = onSetorKeBendahara,
+                    buttonTestTag = "peng_custody_setor_button",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                )
             }
         }
 
@@ -175,13 +247,16 @@ fun PengurusRingkasanTab(
                                 color = contentColor.copy(alpha = 0.85f)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
+                            AutoFitCurrencyText(
                                 text = formatRupiah(uiState.totalDanaTerkumpul),
                                 style = MaterialTheme.typography.headlineLarge.copy(
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = contentColor,
-                                modifier = Modifier.testTag("peng_total_terkumpul_text")
+                                minFontSize = 18.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("peng_total_terkumpul_text")
                             )
                         }
 
@@ -333,27 +408,27 @@ fun PengurusRingkasanTab(
                         )
                     }
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CustodyMiniTile(
                             label = stringResource(R.string.peng_custody_verified),
                             value = formatRupiah(uiState.kasTerverifikasiDiBendahara),
                             highlighted = false,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
                         CustodyMiniTile(
                             label = stringResource(R.string.peng_custody_pending),
                             value = formatRupiah(uiState.menungguVerifikasiBendahara),
                             highlighted = uiState.menungguVerifikasiBendahara > 0L,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
                         CustodyMiniTile(
                             label = stringResource(R.string.peng_custody_petugas),
                             value = formatRupiah(uiState.diTanganPetugas),
                             highlighted = uiState.diTanganPetugas > 0L,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
@@ -363,15 +438,15 @@ fun PengurusRingkasanTab(
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             uiState.officerCustodySummaries.forEach { summary ->
                                 val hasHeld = summary.kasDiTangan > 0L
                                 Surface(
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .fillMaxWidth()
                                         .testTag("peng_custody_${summary.officerId}"),
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (hasHeld) {
@@ -381,40 +456,100 @@ fun PengurusRingkasanTab(
                                     }
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
                                             text = summary.officerName,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        Text(
-                                            text = "${stringResource(R.string.petugas_custody_held)}: ${formatRupiah(summary.kasDiTangan)}",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (hasHeld) {
+                                        CustodyAmountLine(
+                                            label = stringResource(R.string.petugas_custody_held),
+                                            value = formatRupiah(summary.kasDiTangan),
+                                            valueColor = if (hasHeld) {
                                                 MaterialTheme.colorScheme.onTertiaryContainer
                                             } else {
                                                 MaterialTheme.colorScheme.primary
                                             },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            emphasized = true
                                         )
-                                        Text(
-                                            text = "${stringResource(R.string.petugas_custody_collected)}: ${formatRupiah(summary.totalTerkumpul)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                        CustodyAmountLine(
+                                            label = stringResource(R.string.petugas_custody_collected),
+                                            value = formatRupiah(summary.totalTerkumpul),
+                                            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            emphasized = false
                                         )
+                                        CustodyAmountLine(
+                                            label = stringResource(R.string.petugas_custody_deposited),
+                                            value = formatRupiah(summary.totalDisetor),
+                                            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            emphasized = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val roleSummaries = listOf(uiState.sekretarisCustody, uiState.pengurusCustody)
+                    if (roleSummaries.any { it.totalTerkumpul > 0L || it.totalDisetor > 0L }) {
+                        Text(
+                            text = stringResource(R.string.role_custody_breakdown_title),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            roleSummaries.forEach { summary ->
+                                val hasHeld = summary.kasDiTangan > 0L
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("peng_role_custody_${summary.collectorId}"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (hasHeld) {
+                                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    }
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         Text(
-                                            text = "${stringResource(R.string.petugas_custody_deposited)}: ${formatRupiah(summary.totalDisetor)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = summary.collectorName,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        CustodyAmountLine(
+                                            label = stringResource(R.string.petugas_custody_held),
+                                            value = formatRupiah(summary.kasDiTangan),
+                                            valueColor = if (hasHeld) {
+                                                MaterialTheme.colorScheme.onTertiaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            emphasized = true
+                                        )
+                                        CustodyAmountLine(
+                                            label = stringResource(R.string.petugas_custody_deposited),
+                                            value = formatRupiah(summary.totalDisetor),
+                                            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            emphasized = false
+                                        )
+                                        CustodyAmountLine(
+                                            label = stringResource(R.string.petugas_custody_verified),
+                                            value = formatRupiah(summary.totalTerverifikasi),
+                                            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            emphasized = false
                                         )
                                     }
                                 }
@@ -572,12 +707,11 @@ private fun ControlSubPill(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
+            AutoFitCurrencyText(
                 text = value,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = valueColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -634,12 +768,11 @@ private fun ControlMetricCard(
                 )
             }
 
-            Text(
+            AutoFitCurrencyText(
                 text = amount,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = amountColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.fillMaxWidth()
             )
 
             Text(
@@ -672,22 +805,64 @@ private fun CustodyMiniTile(
         } else {
             MaterialTheme.colorScheme.onSurface
         }
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = textColor.copy(alpha = 0.8f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                style = MaterialTheme.typography.labelMedium,
+                color = textColor.copy(alpha = 0.85f),
+                modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
+            Spacer(modifier = Modifier.width(8.dp))
+            AutoFitCurrencyText(
                 text = value,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                textAlign = TextAlign.End,
+                contentAlignment = Alignment.CenterEnd
             )
         }
+    }
+}
+
+@Composable
+private fun CustodyAmountLine(
+    label: String,
+    value: String,
+    valueColor: Color,
+    emphasized: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = if (emphasized) {
+                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
+            color = if (emphasized) valueColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        AutoFitCurrencyText(
+            text = value,
+            style = if (emphasized) {
+                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            } else {
+                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            },
+            color = valueColor,
+            textAlign = TextAlign.End,
+            contentAlignment = Alignment.CenterEnd
+        )
     }
 }

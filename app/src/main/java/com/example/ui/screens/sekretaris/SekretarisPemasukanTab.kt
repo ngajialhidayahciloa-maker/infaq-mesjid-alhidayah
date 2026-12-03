@@ -29,14 +29,21 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AddCard
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.VolunteerActivism
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -66,11 +73,15 @@ import com.example.data.local.DonaturEntity
 import com.example.data.local.InfaqEntryEntity
 import com.example.data.local.PemasukanLainEntity
 import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_SEKRETARIS_ID
+import com.example.data.remote.DonaturDepositStatus
 import com.example.ui.PemasukanFilter
 import com.example.ui.PemasukanLedgerItem
 import com.example.ui.SekretarisUiState
 import com.example.ui.components.DeleteConfirmationDialog
-import com.example.ui.components.SignaturePreviewCanvas
+import com.example.ui.components.DonaturDepositStatusBadge
+import com.example.ui.components.RoleCustodyActionCard
+import com.example.ui.components.SetoranProofDetailsBlock
 import com.example.util.formatRupiah
 import com.example.util.formatTanggalOtomatis
 import com.example.util.formatTanggalSingkat
@@ -81,10 +92,21 @@ fun SekretarisPemasukanTab(
     uiState: SekretarisUiState,
     selectedFilter: PemasukanFilter,
     onSelectFilter: (PemasukanFilter) -> Unit,
+    onAddDonatur: () -> Unit = {},
+    onAddPemasukanLain: () -> Unit = {},
+    onSetorKeBendahara: () -> Unit = {},
+    onEditPemasukanLain: (PemasukanLainEntity) -> Unit = {},
+    onEditDonatur: (DonaturEntity) -> Unit = {},
+    onEditSetoran: (SetoranEntity) -> Unit = {},
     onDeletePemasukanLain: (String) -> Unit,
+    onDeleteDonatur: (String) -> Unit = {},
+    onDeleteSetoran: (String) -> Unit = {},
+    onOpenIuranKkPrint: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var pendingDeletePemasukan by remember { mutableStateOf<PemasukanLainEntity?>(null) }
+    var pendingDeleteDonatur by remember { mutableStateOf<DonaturEntity?>(null) }
+    var pendingDeleteSetoran by remember { mutableStateOf<SetoranEntity?>(null) }
 
     val displayedItems = remember(uiState, selectedFilter) {
         when (selectedFilter) {
@@ -117,7 +139,7 @@ fun SekretarisPemasukanTab(
         PemasukanFilter.INFAQ_KK -> uiState.jumlahInfaqKk
         PemasukanFilter.DONATUR -> uiState.jumlahDonatur
         PemasukanFilter.PEMASUKAN_LAIN -> uiState.jumlahPemasukanLain
-        PemasukanFilter.SETORAN_PETUGAS -> uiState.sudahDisetorPetugas
+        PemasukanFilter.SETORAN_PETUGAS -> uiState.sudahDisetorSemua
     }
 
     LazyColumn(
@@ -186,6 +208,65 @@ fun SekretarisPemasukanTab(
             }
         }
 
+        // Quick Action Row (Catat Donatur | Pemasukan Lain)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onAddDonatur,
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("sek_add_donatur_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VolunteerActivism,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_add_donatur))
+                }
+                OutlinedButton(
+                    onClick = onAddPemasukanLain,
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("sek_add_pemasukan_lain_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddCard,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_add_pemasukan_lain))
+                }
+            }
+        }
+
+        if (uiState.sekretarisCustody.totalTerkumpul > 0L ||
+            uiState.sekretarisCustody.totalDisetor > 0L ||
+            selectedFilter == PemasukanFilter.DONATUR ||
+            selectedFilter == PemasukanFilter.SETORAN_PETUGAS
+        ) {
+            item {
+                RoleCustodyActionCard(
+                    title = stringResource(R.string.role_custody_sekretaris_title),
+                    summary = uiState.sekretarisCustody,
+                    onSetorClick = onSetorKeBendahara,
+                    buttonTestTag = "sek_pemasukan_setor_bendahara_button",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                )
+            }
+        }
+
         // Filter Chips
         item {
             Row(
@@ -202,6 +283,27 @@ fun SekretarisPemasukanTab(
                         label = { Text(stringResource(filter.labelRes)) },
                         modifier = Modifier.testTag("sek_pemasukan_filter_${filter.name.lowercase()}")
                     )
+                }
+            }
+        }
+
+        if (selectedFilter == PemasukanFilter.INFAQ_KK) {
+            item {
+                OutlinedButton(
+                    onClick = onOpenIuranKkPrint,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("sek_pemasukan_cetak_iuran_kk_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Print,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.sek_iuran_kk_shortcut_btn))
                 }
             }
         }
@@ -250,14 +352,25 @@ fun SekretarisPemasukanTab(
                     .widthIn(max = 720.dp)
                 when (item) {
                     is PemasukanLedgerItem.InfaqKk -> LedgerInfaqKkCard(item.entry, itemModifier)
-                    is PemasukanLedgerItem.Donatur -> LedgerDonaturCard(item.entry, itemModifier)
+                    is PemasukanLedgerItem.Donatur -> LedgerDonaturCard(
+                        donatur = item.entry,
+                        depositStatus = uiState.donaturDepositStatuses[item.entry.id],
+                        canManage = item.entry.petugasId == COLLECTOR_SEKRETARIS_ID,
+                        onEdit = { onEditDonatur(item.entry) },
+                        onDelete = { pendingDeleteDonatur = item.entry },
+                        modifier = itemModifier
+                    )
                     is PemasukanLedgerItem.PemasukanLain -> LedgerPemasukanLainCard(
                         entry = item.entry,
+                        onEdit = { onEditPemasukanLain(item.entry) },
                         onDelete = { pendingDeletePemasukan = item.entry },
                         modifier = itemModifier
                     )
                     is PemasukanLedgerItem.SetoranPetugas -> LedgerSetoranPetugasCard(
                         item = item.entry,
+                        canManage = item.entry.petugasId == COLLECTOR_SEKRETARIS_ID && !item.entry.verifiedByBendahara,
+                        onEdit = { onEditSetoran(item.entry) },
+                        onDelete = { pendingDeleteSetoran = item.entry },
                         modifier = itemModifier
                     )
                 }
@@ -275,6 +388,34 @@ fun SekretarisPemasukanTab(
             onConfirm = {
                 onDeletePemasukanLain(target.id)
                 pendingDeletePemasukan = null
+            }
+        )
+    }
+
+    pendingDeleteDonatur?.let { target ->
+        DeleteConfirmationDialog(
+            message = stringResource(
+                R.string.delete_confirm_body,
+                "${target.namaDonatur} (${formatRupiah(target.jumlahDonasi)})"
+            ),
+            onDismiss = { pendingDeleteDonatur = null },
+            onConfirm = {
+                onDeleteDonatur(target.id)
+                pendingDeleteDonatur = null
+            }
+        )
+    }
+
+    pendingDeleteSetoran?.let { target ->
+        DeleteConfirmationDialog(
+            message = stringResource(
+                R.string.delete_confirm_body,
+                "Setoran ke ${target.penerimaSetor} (${formatRupiah(target.jumlahSetor)})"
+            ),
+            onDismiss = { pendingDeleteSetoran = null },
+            onConfirm = {
+                onDeleteSetoran(target.id)
+                pendingDeleteSetoran = null
             }
         )
     }
@@ -363,6 +504,10 @@ private fun LedgerInfaqKkCard(
 @Composable
 private fun LedgerDonaturCard(
     donatur: DonaturEntity,
+    depositStatus: DonaturDepositStatus?,
+    canManage: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -399,6 +544,11 @@ private fun LedgerDonaturCard(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
+                }
+
+                if (depositStatus != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    DonaturDepositStatusBadge(status = depositStatus)
                 }
 
                 if (donatur.asalAlamat.isNotBlank()) {
@@ -439,11 +589,41 @@ private fun LedgerDonaturCard(
 
             Spacer(modifier = Modifier.width(10.dp))
 
-            Text(
-                text = "+${formatRupiah(donatur.jumlahDonasi)}",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "+${formatRupiah(donatur.jumlahDonasi)}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (canManage) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("edit_sek_donatur_${donatur.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.action_edit),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("delete_sek_donatur_${donatur.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.donatur_delete_desc),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -451,6 +631,7 @@ private fun LedgerDonaturCard(
 @Composable
 private fun LedgerPemasukanLainCard(
     entry: PemasukanLainEntity,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -516,15 +697,29 @@ private fun LedgerPemasukanLainCard(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.sek_pemasukan_delete_desc),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("edit_sek_lain_${entry.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.action_edit),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.sek_pemasukan_delete_desc),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -534,6 +729,9 @@ private fun LedgerPemasukanLainCard(
 @Composable
 private fun LedgerSetoranPetugasCard(
     item: SetoranEntity,
+    canManage: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -541,7 +739,14 @@ private fun LedgerSetoranPetugasCard(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (item.verifiedByBendahara) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            }
+        )
     ) {
         Column(
             modifier = Modifier
@@ -568,64 +773,42 @@ private fun LedgerSetoranPetugasCard(
                     )
                 }
 
-                Text(
-                    text = formatRupiah(item.jumlahSetor),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = formatRupiah(item.jumlahSetor),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (canManage) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("edit_sek_setoran_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.action_edit),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("delete_sek_setoran_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.setor_delete_desc),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SignatureThumbnailPreview(
-                    caption = "TTD Penyetor",
-                    encodedSignature = item.tandaTanganPenyetor,
-                    modifier = Modifier.weight(1f)
-                )
-                SignatureThumbnailPreview(
-                    caption = "TTD Penerima",
-                    encodedSignature = item.tandaTanganPenerima,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SignatureThumbnailPreview(
-    caption: String,
-    encodedSignature: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = caption,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                .background(
-                    color = MaterialTheme.colorScheme.background,
-                    shape = RoundedCornerShape(10.dp)
-                )
-                .padding(6.dp)
-        ) {
-            SignaturePreviewCanvas(
-                encodedSignature = encodedSignature,
-                strokeColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxSize()
-            )
+            SetoranProofDetailsBlock(item = item)
         }
     }
 }
@@ -633,17 +816,26 @@ private fun SignatureThumbnailPreview(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InputPemasukanLainDialog(
+    initialItem: PemasukanLainEntity? = null,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSave: (tanggalMillis: Long, sumber: String, jumlah: Long, keterangan: String) -> Unit
 ) {
-    val autoDateMillis by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
-    var sumber by rememberSaveable { mutableStateOf("") }
-    var amountInput by rememberSaveable { mutableStateOf("") }
-    var keterangan by rememberSaveable { mutableStateOf("") }
-    var errorResId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val formKey = initialItem?.id ?: "new"
+    val isEditMode = initialItem != null
+    val autoDateMillis by rememberSaveable(formKey) {
+        mutableLongStateOf(initialItem?.tanggalMillis ?: System.currentTimeMillis())
+    }
+    var sumber by rememberSaveable(formKey) { mutableStateOf(initialItem?.sumber.orEmpty()) }
+    var amountInput by rememberSaveable(formKey) {
+        mutableStateOf(initialItem?.jumlah?.takeIf { it > 0L }?.toString().orEmpty())
+    }
+    var keterangan by rememberSaveable(formKey) { mutableStateOf(initialItem?.keterangan.orEmpty()) }
+    var errorResId by rememberSaveable(formKey) { mutableStateOf<Int?>(null) }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -668,14 +860,47 @@ fun InputPemasukanLainDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.sek_pemasukan_form_title),
+                        text = stringResource(
+                            if (isEditMode) {
+                                R.string.sek_pemasukan_edit_form_title
+                            } else {
+                                R.string.sek_pemasukan_form_title
+                            }
+                        ),
                         style = MaterialTheme.typography.titleLarge
                     )
                     TextButton(
                         onClick = onDismiss,
+                        enabled = !isSaving,
                         modifier = Modifier.testTag("sek_pemasukan_cancel_button")
                     ) {
                         Text(stringResource(R.string.action_cancel))
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
                 }
 
@@ -794,24 +1019,44 @@ fun InputPemasukanLainDialog(
 
                 Button(
                     onClick = {
+                        if (isSaving) return@Button
                         val parsedAmount = amountInput.toLongOrNull() ?: 0L
                         when {
                             sumber.isBlank() -> errorResId = R.string.sek_pemasukan_error_sumber
                             parsedAmount <= 0L -> errorResId = R.string.sek_pemasukan_error_jumlah
                             else -> onSave(
-                                System.currentTimeMillis(),
+                                if (isEditMode) autoDateMillis else System.currentTimeMillis(),
                                 sumber.trim(),
                                 parsedAmount,
                                 keterangan.trim()
                             )
                         }
                     },
+                    enabled = !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("sek_pemasukan_save_button")
                 ) {
-                    Text(stringResource(R.string.sek_pemasukan_save_button))
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.state_saving_infaq))
+                    } else {
+                        Text(
+                            stringResource(
+                                if (isEditMode) {
+                                    R.string.action_save_changes
+                                } else {
+                                    R.string.sek_pemasukan_save_button
+                                }
+                            )
+                        )
+                    }
                 }
             }
         }

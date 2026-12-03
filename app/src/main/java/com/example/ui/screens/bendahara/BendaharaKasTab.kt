@@ -25,20 +25,23 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,13 +66,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.local.DonaturEntity
 import com.example.data.local.PemasukanLainEntity
 import com.example.data.local.PengeluaranEntity
 import com.example.data.local.STATUS_PENGELUARAN_DITOLAK
 import com.example.data.local.SetoranEntity
+import com.example.data.remote.COLLECTOR_BENDAHARA_ID
+import com.example.data.remote.DonaturDepositStatus
 import com.example.data.remote.OfficerCustodySummary
+import com.example.data.remote.RoleCustodySummary
 import com.example.ui.BendaharaUiState
 import com.example.ui.SetoranVerifyFilter
+import com.example.ui.components.AutoFitCurrencyText
+import com.example.ui.components.DeleteConfirmationDialog
+import com.example.ui.components.DonaturDepositStatusBadge
 import com.example.ui.components.SignaturePreviewCanvas
 import com.example.ui.screens.sekretaris.PengeluaranStatusBadge
 import com.example.util.formatRupiah
@@ -78,6 +88,7 @@ import com.example.util.formatTanggalSingkat
 
 private enum class BendaharaAuditSubTab {
     SETORAN,
+    DONATUR,
     PENGELUARAN,
     MASUK_LAIN
 }
@@ -88,9 +99,13 @@ fun BendaharaKasTab(
     selectedFilter: SetoranVerifyFilter,
     onSelectFilter: (SetoranVerifyFilter) -> Unit,
     onVerifySetoran: (setoranId: String, verified: Boolean, catatan: String) -> Unit,
+    onAddDonatur: () -> Unit = {},
+    onEditDonatur: (DonaturEntity) -> Unit = {},
+    onDeleteDonatur: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var setoranToVerify by remember { mutableStateOf<SetoranEntity?>(null) }
+    var pendingDeleteDonatur by remember { mutableStateOf<DonaturEntity?>(null) }
     var activeSubTab by rememberSaveable { mutableStateOf(BendaharaAuditSubTab.SETORAN) }
 
     val filteredSetoran = remember(uiState.setoranHistory, selectedFilter) {
@@ -103,7 +118,7 @@ fun BendaharaKasTab(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -337,7 +352,18 @@ fun BendaharaKasTab(
             }
         }
 
-        // Section Header & 3-Way Audit Switcher (Setoran | Pengeluaran | Masuk Lain)
+        if (uiState.roleCustodySummaries.any { it.totalTerkumpul > 0L || it.totalDisetor > 0L }) {
+            item {
+                BendaharaRoleCustodyCard(
+                    summaries = uiState.roleCustodySummaries,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                )
+            }
+        }
+
+        // Section Header & Audit Switcher (Setoran | Donatur | Pengeluaran | Masuk Lain)
         item {
             Column(
                 modifier = Modifier
@@ -346,57 +372,76 @@ fun BendaharaKasTab(
                     .padding(top = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccountBalanceWallet,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AccountBalanceWallet,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.ben_kas_list_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.ben_kas_list_title),
-                        style = MaterialTheme.typography.titleLarge
-                    )
+                    FilledTonalButton(
+                        onClick = onAddDonatur,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("ben_add_donatur_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VolunteerActivism,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_add_donatur))
+                    }
                 }
 
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
                         selected = activeSubTab == BendaharaAuditSubTab.SETORAN,
                         onClick = { activeSubTab = BendaharaAuditSubTab.SETORAN },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                        label = { Text("${stringResource(R.string.ben_kas_tab_setoran)} (${uiState.setoranHistory.size})") },
                         modifier = Modifier.testTag("ben_audit_tab_setoran")
-                    ) {
-                        Text(
-                            text = "${stringResource(R.string.ben_kas_tab_setoran)} (${uiState.setoranHistory.size})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    SegmentedButton(
+                    )
+                    FilterChip(
+                        selected = activeSubTab == BendaharaAuditSubTab.DONATUR,
+                        onClick = { activeSubTab = BendaharaAuditSubTab.DONATUR },
+                        label = { Text("${stringResource(R.string.ben_kas_tab_donatur)} (${uiState.donaturEntries.size})") },
+                        modifier = Modifier.testTag("ben_audit_tab_donatur")
+                    )
+                    FilterChip(
                         selected = activeSubTab == BendaharaAuditSubTab.PENGELUARAN,
                         onClick = { activeSubTab = BendaharaAuditSubTab.PENGELUARAN },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                        label = { Text("${stringResource(R.string.ben_kas_tab_pengeluaran)} (${uiState.pengeluaranEntries.size})") },
                         modifier = Modifier.testTag("ben_audit_tab_pengeluaran")
-                    ) {
-                        Text(
-                            text = "${stringResource(R.string.ben_kas_tab_pengeluaran)} (${uiState.pengeluaranEntries.size})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    SegmentedButton(
+                    )
+                    FilterChip(
                         selected = activeSubTab == BendaharaAuditSubTab.MASUK_LAIN,
                         onClick = { activeSubTab = BendaharaAuditSubTab.MASUK_LAIN },
-                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                        label = { Text("${stringResource(R.string.ben_kas_tab_masuk_lain)} (${uiState.pemasukanLainEntries.size})") },
                         modifier = Modifier.testTag("ben_audit_tab_masuk_lain")
-                    ) {
-                        Text(
-                            text = "${stringResource(R.string.ben_kas_tab_masuk_lain)} (${uiState.pemasukanLainEntries.size})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
                 }
 
                 if (activeSubTab == BendaharaAuditSubTab.SETORAN) {
@@ -437,6 +482,31 @@ fun BendaharaKasTab(
                             onUnverifyClick = {
                                 onVerifySetoran(item.id, false, "")
                             },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                        )
+                    }
+                }
+            }
+
+            BendaharaAuditSubTab.DONATUR -> {
+                if (uiState.donaturEntries.isEmpty()) {
+                    item {
+                        AuditEmptyCard(
+                            icon = Icons.Rounded.VolunteerActivism,
+                            title = stringResource(R.string.ben_kas_donatur_empty_title),
+                            body = stringResource(R.string.ben_kas_donatur_empty_body)
+                        )
+                    }
+                } else {
+                    items(uiState.donaturEntries, key = { "don_${it.id}" }) { donatur ->
+                        BendaharaDonaturAuditCard(
+                            item = donatur,
+                            depositStatus = uiState.donaturDepositStatuses[donatur.id],
+                            canManage = donatur.petugasId == COLLECTOR_BENDAHARA_ID,
+                            onEdit = { onEditDonatur(donatur) },
+                            onDelete = { pendingDeleteDonatur = donatur },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 720.dp)
@@ -522,6 +592,126 @@ fun BendaharaKasTab(
             }
         )
     }
+
+    pendingDeleteDonatur?.let { target ->
+        DeleteConfirmationDialog(
+            message = stringResource(
+                R.string.delete_confirm_body,
+                "${target.namaDonatur} (${formatRupiah(target.jumlahDonasi)})"
+            ),
+            onDismiss = { pendingDeleteDonatur = null },
+            onConfirm = {
+                onDeleteDonatur(target.id)
+                pendingDeleteDonatur = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun BendaharaDonaturAuditCard(
+    item: DonaturEntity,
+    depositStatus: DonaturDepositStatus?,
+    canManage: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.namaDonatur,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (depositStatus != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    DonaturDepositStatusBadge(status = depositStatus)
+                }
+                if (item.asalAlamat.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = item.asalAlamat,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (item.keterangan.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = item.keterangan,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "${formatTanggalSingkat(item.tanggalMillis)} • Oleh ${item.petugasNama}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "+${formatRupiah(item.jumlahDonasi)}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (canManage) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("edit_ben_donatur_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.action_edit),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("delete_ben_donatur_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.donatur_delete_desc),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -545,12 +735,11 @@ private fun BalanceSubPill(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
+            AutoFitCurrencyText(
                 text = value,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -782,12 +971,11 @@ private fun CustodySummaryCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
+            AutoFitCurrencyText(
                 text = amount,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -1117,15 +1305,15 @@ private fun BendaharaOfficerCustodyCard(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 summaries.forEach { summary ->
                     val hasCashInHand = summary.kasDiTangan > 0L
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("ben_custody_${summary.officerId}"),
                         shape = RoundedCornerShape(12.dp),
                         color = if (hasCashInHand) {
@@ -1135,36 +1323,161 @@ private fun BendaharaOfficerCustodyCard(
                         }
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = summary.officerName,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
-                                text = "${stringResource(R.string.petugas_custody_held)}: ${formatRupiah(summary.kasDiTangan)}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (hasCashInHand) {
+                            BendaharaCustodyLine(
+                                label = stringResource(R.string.petugas_custody_held),
+                                value = formatRupiah(summary.kasDiTangan),
+                                valueColor = if (hasCashInHand) {
                                     MaterialTheme.colorScheme.onTertiaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.primary
-                                }
+                                },
+                                emphasized = true
                             )
-                            Text(
-                                text = "${stringResource(R.string.petugas_custody_deposited)}: ${formatRupiah(summary.totalDisetor)} • ${stringResource(R.string.petugas_custody_verified)}: ${formatRupiah(summary.totalTerverifikasi)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            BendaharaCustodyLine(
+                                label = stringResource(R.string.petugas_custody_deposited),
+                                value = formatRupiah(summary.totalDisetor),
+                                valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                emphasized = false
+                            )
+                            BendaharaCustodyLine(
+                                label = stringResource(R.string.petugas_custody_verified),
+                                value = formatRupiah(summary.totalTerverifikasi),
+                                valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                emphasized = false
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BendaharaRoleCustodyCard(
+    summaries: List<RoleCustodySummary>,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.testTag("ben_role_custody_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.role_custody_breakdown_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                summaries.forEach { summary ->
+                    val hasCashInHand = summary.kasDiTangan > 0L
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ben_role_custody_${summary.collectorId}"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasCashInHand) {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = summary.collectorName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            BendaharaCustodyLine(
+                                label = stringResource(R.string.petugas_custody_held),
+                                value = formatRupiah(summary.kasDiTangan),
+                                valueColor = if (hasCashInHand) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                emphasized = true
+                            )
+                            BendaharaCustodyLine(
+                                label = stringResource(R.string.petugas_custody_deposited),
+                                value = formatRupiah(summary.totalDisetor),
+                                valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                emphasized = false
+                            )
+                            BendaharaCustodyLine(
+                                label = stringResource(R.string.petugas_custody_verified),
+                                value = formatRupiah(summary.totalTerverifikasi),
+                                valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                emphasized = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BendaharaCustodyLine(
+    label: String,
+    value: String,
+    valueColor: Color,
+    emphasized: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = if (emphasized) {
+                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
+            color = if (emphasized) valueColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        AutoFitCurrencyText(
+            text = value,
+            style = if (emphasized) {
+                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            } else {
+                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            },
+            color = valueColor,
+            textAlign = TextAlign.End,
+            contentAlignment = Alignment.CenterEnd
+        )
     }
 }

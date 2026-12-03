@@ -32,8 +32,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.HomeWork
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -72,11 +74,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.InfaqSaveResult
+import com.example.data.local.DonaturEntity
+import com.example.data.local.InfaqEntryEntity
+import com.example.data.local.KkEntity
+import com.example.data.local.SetoranEntity
 import com.example.data.remote.OFFICER_1_ID
 import com.example.data.remote.OFFICER_2_ID
 import com.example.ui.InputDataSubTab
 import com.example.ui.PetugasMenuTab
 import com.example.ui.PetugasViewModel
+import com.example.ui.components.SetorBendaharaDialog
 import com.example.ui.screens.petugas.AddKkDialog
 import com.example.ui.screens.petugas.DonaturFormDialog
 import com.example.ui.screens.petugas.InputDataFormDialog
@@ -100,11 +107,25 @@ fun PetugasWorkspaceScreen(
     var selectedTab by rememberSaveable { mutableStateOf(PetugasMenuTab.INPUT_DATA) }
     var selectedInputSubTab by rememberSaveable { mutableStateOf(InputDataSubTab.INFAQ_KK) }
     var showAddInfaqDialog by rememberSaveable { mutableStateOf(false) }
+    var preselectedInfaqKkId by rememberSaveable { mutableStateOf<String?>(null) }
     var isSavingInfaq by rememberSaveable { mutableStateOf(false) }
     var showAddDonaturDialog by rememberSaveable { mutableStateOf(false) }
+    var isSavingDonatur by rememberSaveable { mutableStateOf(false) }
+    var donaturErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var infaqConflictMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddKkDialog by rememberSaveable { mutableStateOf(false) }
     var showEditOfficerNamesDialog by rememberSaveable { mutableStateOf(false) }
+    var isSavingOfficerNames by rememberSaveable { mutableStateOf(false) }
+    var officerNamesError by rememberSaveable { mutableStateOf<String?>(null) }
+    var isSavingKk by rememberSaveable { mutableStateOf(false) }
+    var kkErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var isSavingSetoran by rememberSaveable { mutableStateOf(false) }
+    var setoranErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
+    var editingKk by remember { mutableStateOf<KkEntity?>(null) }
+    var editingInfaqEntry by remember { mutableStateOf<InfaqEntryEntity?>(null) }
+    var editingDonatur by remember { mutableStateOf<DonaturEntity?>(null) }
+    var editingSetoran by remember { mutableStateOf<SetoranEntity?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -209,6 +230,7 @@ fun PetugasWorkspaceScreen(
                             FloatingActionButton(
                                 onClick = {
                                     infaqConflictMessage = null
+                                    preselectedInfaqKkId = null
                                     showAddInfaqDialog = true
                                 },
                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -220,23 +242,14 @@ fun PetugasWorkspaceScreen(
                                     contentDescription = stringResource(R.string.infaq_add_fab_desc)
                                 )
                             }
-                        } else {
-                            FloatingActionButton(
-                                onClick = { showAddDonaturDialog = true },
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.testTag("fab_add_donatur")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = stringResource(R.string.donatur_add_fab_desc)
-                                )
-                            }
                         }
                     }
                     PetugasMenuTab.INPUT_KK -> {
                         FloatingActionButton(
-                            onClick = { showAddKkDialog = true },
+                            onClick = {
+                                kkErrorMessage = null
+                                showAddKkDialog = true
+                            },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.testTag("fab_add_kk")
@@ -291,7 +304,10 @@ fun PetugasWorkspaceScreen(
                         officer1Name = uiState.officer1Name,
                         officer2Name = uiState.officer2Name,
                         onSelectOfficer = petugasViewModel::selectOfficer,
-                        onEditOfficerNames = { showEditOfficerNamesDialog = true }
+                        onEditOfficerNames = {
+                            officerNamesError = null
+                            showEditOfficerNamesDialog = true
+                        }
                     )
 
                     Box(
@@ -309,7 +325,22 @@ fun PetugasWorkspaceScreen(
                                     totalInfaqKk = uiState.totalInfaqKk,
                                     totalDonatur = uiState.totalDonatur,
                                     totalCollected = uiState.totalInfaqTerkumpul,
+                                    activeOfficerId = uiState.activeOfficerId,
+                                    officer1Name = uiState.officer1Name,
+                                    officer2Name = uiState.officer2Name,
+                                    onEditEntry = { entry ->
+                                        infaqConflictMessage = null
+                                        editingInfaqEntry = entry
+                                    },
                                     onDeleteEntry = petugasViewModel::deleteInfaqEntry,
+                                    onAddDonatur = {
+                                        donaturErrorMessage = null
+                                        showAddDonaturDialog = true
+                                    },
+                                    onEditDonatur = { donatur ->
+                                        donaturErrorMessage = null
+                                        editingDonatur = donatur
+                                    },
                                     onDeleteDonatur = petugasViewModel::deleteDonatur
                                 )
                             }
@@ -320,14 +351,20 @@ fun PetugasWorkspaceScreen(
                                     history = uiState.setoranHistory,
                                     totalDeposited = uiState.totalSudahDisetor,
                                     remainingToDeposit = uiState.sisaBelumDisetor,
-                                    onSaveSetoran = { tanggal, penerima, jumlah, ttdPenyetor, ttdPenerima ->
+                                    onSaveSetoran = { tanggal, penerima, jumlah, ttdPenyetor, ttdPenerima, onSuccess, onError ->
                                         petugasViewModel.addSetoran(
                                             tanggalMillis = tanggal,
                                             penerimaSetor = penerima,
                                             jumlahSetor = jumlah,
                                             tandaTanganPenyetor = ttdPenyetor,
-                                            tandaTanganPenerima = ttdPenerima
+                                            tandaTanganPenerima = ttdPenerima,
+                                            onError = onError,
+                                            onComplete = onSuccess
                                         )
+                                    },
+                                    onEditSetoran = { setoran ->
+                                        setoranErrorMessage = null
+                                        editingSetoran = setoran
                                     },
                                     onDeleteSetoran = petugasViewModel::deleteSetoran
                                 )
@@ -335,6 +372,21 @@ fun PetugasWorkspaceScreen(
                             PetugasMenuTab.INPUT_KK -> {
                                 InputKkTab(
                                     kkList = uiState.kkList,
+                                    paidPeriodsByKkId = uiState.paidPeriodsByKkId,
+                                    currentWeekPeriod = uiState.currentWeekPeriod,
+                                    activeOfficerId = uiState.activeOfficerId,
+                                    officer1Name = uiState.officer1Name,
+                                    officer2Name = uiState.officer2Name,
+                                    onReassignKkOfficer = petugasViewModel::reassignKkOfficer,
+                                    onQuickPayKk = { kk ->
+                                        infaqConflictMessage = null
+                                        preselectedInfaqKkId = kk.id
+                                        showAddInfaqDialog = true
+                                    },
+                                    onEditKk = { kk ->
+                                        kkErrorMessage = null
+                                        editingKk = kk
+                                    },
                                     onDeleteKk = petugasViewModel::deleteKk
                                 )
                             }
@@ -349,49 +401,77 @@ fun PetugasWorkspaceScreen(
         EditOfficerNamesDialog(
             initialOfficer1Name = uiState.officer1Name,
             initialOfficer2Name = uiState.officer2Name,
-            onDismiss = { showEditOfficerNamesDialog = false },
-            onSave = { o1, o2 ->
-                petugasViewModel.updateOfficerNames(o1, o2) {
+            isSaving = isSavingOfficerNames,
+            errorMessage = officerNamesError,
+            onDismiss = {
+                if (!isSavingOfficerNames) {
                     showEditOfficerNamesDialog = false
+                    officerNamesError = null
                 }
+            },
+            onSave = { o1, o2 ->
+                if (isSavingOfficerNames) return@EditOfficerNamesDialog
+                isSavingOfficerNames = true
+                officerNamesError = null
+                petugasViewModel.updateOfficerNames(
+                    officer1Name = o1,
+                    officer2Name = o2,
+                    onError = { err ->
+                        isSavingOfficerNames = false
+                        officerNamesError = err
+                    },
+                    onComplete = {
+                        isSavingOfficerNames = false
+                        officerNamesError = null
+                        showEditOfficerNamesDialog = false
+                    }
+                )
             }
         )
     }
 
-    if (showAddInfaqDialog) {
+    if (showAddInfaqDialog || editingInfaqEntry != null) {
+        val targetEntry = editingInfaqEntry
         InputDataFormDialog(
             kkList = uiState.kkList,
             paidWeekSlots = uiState.paidWeekSlots,
             externalConflictMessage = infaqConflictMessage,
             isSaving = isSavingInfaq,
+            activeOfficerId = uiState.activeOfficerId,
+            officer1Name = uiState.officer1Name,
+            officer2Name = uiState.officer2Name,
+            currentWeekPeriod = uiState.currentWeekPeriod,
+            paidPeriodsByKkId = uiState.paidPeriodsByKkId,
+            preselectedKkId = preselectedInfaqKkId,
+            initialEntry = targetEntry,
             onClearExternalConflict = { infaqConflictMessage = null },
             onDismiss = {
                 if (!isSavingInfaq) {
                     infaqConflictMessage = null
+                    preselectedInfaqKkId = null
                     showAddInfaqDialog = false
+                    editingInfaqEntry = null
                 }
             },
             onNavigateToInputKk = {
                 infaqConflictMessage = null
+                preselectedInfaqKkId = null
                 showAddInfaqDialog = false
+                editingInfaqEntry = null
                 selectedTab = PetugasMenuTab.INPUT_KK
                 showAddKkDialog = true
             },
             onSave = { kk, mingguKe, bulan, tahun, jumlahSetor ->
                 if (isSavingInfaq) return@InputDataFormDialog
                 isSavingInfaq = true
-                petugasViewModel.addInfaqEntry(
-                    kk = kk,
-                    mingguKe = mingguKe,
-                    bulan = bulan,
-                    tahun = tahun,
-                    jumlahSetor = jumlahSetor
-                ) { result ->
+                val handleResult: (InfaqSaveResult) -> Unit = { result ->
                     isSavingInfaq = false
                     when (result) {
                         is InfaqSaveResult.Success -> {
                             infaqConflictMessage = null
+                            preselectedInfaqKkId = null
                             showAddInfaqDialog = false
+                            editingInfaqEntry = null
                         }
                         is InfaqSaveResult.AlreadyPaidConflict -> {
                             val firstConflict = result.conflictingWeeks.firstOrNull()
@@ -409,34 +489,177 @@ fun PetugasWorkspaceScreen(
                         }
                     }
                 }
+                if (targetEntry != null) {
+                    petugasViewModel.updateInfaqEntry(
+                        existingEntry = targetEntry,
+                        kk = kk,
+                        mingguKe = mingguKe,
+                        bulan = bulan,
+                        tahun = tahun,
+                        jumlahSetor = jumlahSetor,
+                        onResult = handleResult
+                    )
+                } else {
+                    petugasViewModel.addInfaqEntry(
+                        kk = kk,
+                        mingguKe = mingguKe,
+                        bulan = bulan,
+                        tahun = tahun,
+                        jumlahSetor = jumlahSetor,
+                        onResult = handleResult
+                    )
+                }
             }
         )
     }
 
-    if (showAddDonaturDialog) {
+    if (showAddDonaturDialog || editingDonatur != null) {
+        val targetDonatur = editingDonatur
         DonaturFormDialog(
-            onDismiss = { showAddDonaturDialog = false },
-            onSave = { tanggalMillis, namaDonatur, asalAlamat, jumlahDonasi, keterangan ->
-                petugasViewModel.addDonatur(
-                    tanggalMillis = tanggalMillis,
-                    namaDonatur = namaDonatur,
-                    asalAlamat = asalAlamat,
-                    jumlahDonasi = jumlahDonasi,
-                    keterangan = keterangan
-                ) {
+            initialDonatur = targetDonatur,
+            isSaving = isSavingDonatur,
+            errorMessage = donaturErrorMessage,
+            onDismiss = {
+                if (!isSavingDonatur) {
                     showAddDonaturDialog = false
+                    editingDonatur = null
+                    donaturErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, namaDonatur, asalAlamat, jumlahDonasi, keterangan ->
+                if (isSavingDonatur) return@DonaturFormDialog
+                isSavingDonatur = true
+                donaturErrorMessage = null
+                if (targetDonatur != null) {
+                    petugasViewModel.updateDonatur(
+                        existing = targetDonatur,
+                        tanggalMillis = tanggalMillis,
+                        namaDonatur = namaDonatur,
+                        asalAlamat = asalAlamat,
+                        jumlahDonasi = jumlahDonasi,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingDonatur = false
+                            donaturErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingDonatur = false
+                            donaturErrorMessage = null
+                            editingDonatur = null
+                        }
+                    )
+                } else {
+                    petugasViewModel.addDonatur(
+                        tanggalMillis = tanggalMillis,
+                        namaDonatur = namaDonatur,
+                        asalAlamat = asalAlamat,
+                        jumlahDonasi = jumlahDonasi,
+                        keterangan = keterangan,
+                        onError = { err ->
+                            isSavingDonatur = false
+                            donaturErrorMessage = err
+                        },
+                        onComplete = {
+                            isSavingDonatur = false
+                            donaturErrorMessage = null
+                            showAddDonaturDialog = false
+                        }
+                    )
                 }
             }
         )
     }
 
-    if (showAddKkDialog) {
+    if (showAddKkDialog || editingKk != null) {
+        val targetKk = editingKk
         AddKkDialog(
-            onDismiss = { showAddKkDialog = false },
-            onSave = { namaKk, rt ->
-                petugasViewModel.addKk(namaKk = namaKk, rt = rt) {
+            defaultOfficerId = uiState.activeOfficerId,
+            officer1Name = uiState.officer1Name,
+            officer2Name = uiState.officer2Name,
+            initialKk = targetKk,
+            isSaving = isSavingKk,
+            errorMessage = kkErrorMessage,
+            onDismiss = {
+                if (!isSavingKk) {
                     showAddKkDialog = false
+                    editingKk = null
+                    kkErrorMessage = null
                 }
+            },
+            onSave = { namaKk, rt, petugasId ->
+                if (isSavingKk) return@AddKkDialog
+                isSavingKk = true
+                kkErrorMessage = null
+                if (targetKk != null) {
+                    petugasViewModel.updateKk(
+                        existing = targetKk,
+                        namaKk = namaKk,
+                        rt = rt,
+                        petugasId = petugasId,
+                        onSuccess = {
+                            isSavingKk = false
+                            editingKk = null
+                            kkErrorMessage = null
+                        },
+                        onError = { err ->
+                            isSavingKk = false
+                            kkErrorMessage = err
+                        }
+                    )
+                } else {
+                    petugasViewModel.addKk(
+                        namaKk = namaKk,
+                        rt = rt,
+                        petugasId = petugasId,
+                        onSuccess = {
+                            isSavingKk = false
+                            showAddKkDialog = false
+                            kkErrorMessage = null
+                        },
+                        onError = { err ->
+                            isSavingKk = false
+                            kkErrorMessage = err
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    editingSetoran?.let { targetSetoran ->
+        SetorBendaharaDialog(
+            depositorRoleName = targetSetoran.petugasNama,
+            remainingToDeposit = uiState.sisaBelumDisetor + targetSetoran.jumlahSetor,
+            initialSetoran = targetSetoran,
+            isSaving = isSavingSetoran,
+            errorMessage = setoranErrorMessage,
+            onDismiss = {
+                if (!isSavingSetoran) {
+                    editingSetoran = null
+                    setoranErrorMessage = null
+                }
+            },
+            onSave = { tanggalMillis, penerimaSetor, jumlahSetor, ttdPenyetor, ttdPenerima ->
+                if (isSavingSetoran) return@SetorBendaharaDialog
+                isSavingSetoran = true
+                setoranErrorMessage = null
+                petugasViewModel.updateSetoran(
+                    existing = targetSetoran,
+                    tanggalMillis = tanggalMillis,
+                    penerimaSetor = penerimaSetor,
+                    jumlahSetor = jumlahSetor,
+                    tandaTanganPenyetor = ttdPenyetor,
+                    tandaTanganPenerima = ttdPenerima,
+                    onError = { err ->
+                        isSavingSetoran = false
+                        setoranErrorMessage = err
+                    },
+                    onComplete = {
+                        isSavingSetoran = false
+                        setoranErrorMessage = null
+                        editingSetoran = null
+                    }
+                )
             }
         )
     }
@@ -560,6 +783,8 @@ private fun ActiveOfficerSwitcherBar(
 private fun EditOfficerNamesDialog(
     initialOfficer1Name: String,
     initialOfficer2Name: String,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSave: (officer1Name: String, officer2Name: String) -> Unit
 ) {
@@ -567,7 +792,7 @@ private fun EditOfficerNamesDialog(
     var officer2 by rememberSaveable(initialOfficer2Name) { mutableStateOf(initialOfficer2Name) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = {
             Text(
                 text = stringResource(R.string.petugas_officer_dialog_title),
@@ -576,6 +801,31 @@ private fun EditOfficerNamesDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = officer1,
                     onValueChange = { officer1 = it },
@@ -600,15 +850,29 @@ private fun EditOfficerNamesDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(officer1, officer2) },
+                onClick = {
+                    if (!isSaving) onSave(officer1, officer2)
+                },
+                enabled = !isSaving,
                 modifier = Modifier.testTag("edit_officers_save_button")
             ) {
-                Text(stringResource(R.string.petugas_officer_save_button))
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.state_saving_infaq))
+                } else {
+                    Text(stringResource(R.string.petugas_officer_save_button))
+                }
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                enabled = !isSaving,
                 modifier = Modifier.testTag("edit_officers_cancel_button")
             ) {
                 Text(stringResource(R.string.action_cancel))

@@ -67,40 +67,40 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.R
+import com.example.data.remote.MasjidWorkspace
+import com.example.ui.SekLpjSubView
 import com.example.ui.SekretarisUiState
 import com.example.util.BkuReportProfile
 import com.example.util.INDONESIAN_MONTHS
+import com.example.util.KkIuranStatusFilter
+import com.example.util.KkIuranSummaryRow
 import com.example.util.LpjCategoryBreakdown
 import com.example.util.LpjExpenseRow
 import com.example.util.LpjKwitansiItem
 import com.example.util.LpjPeriodFilter
+import com.example.util.SekretarisIuranKkReport
 import com.example.util.SekretarisLpjReport
+import com.example.util.buildSekretarisIuranKkReport
 import com.example.util.buildSekretarisLpjReport
+import com.example.util.exportIuranKkReportPdfToCache
 import com.example.util.exportLpjPdfToCache
+import com.example.util.exportSingleKkIuranPdfToCache
 import com.example.util.exportSingleKwitansiPdfToCache
 import com.example.util.formatRupiah
 import com.example.util.formatTanggalPendek
 import com.example.util.monthName
+import com.example.util.printIuranKkReportDocument
 import com.example.util.printLpjDocument
+import com.example.util.printSingleKkIuranDocument
 import com.example.util.printSingleKwitansiDocument
+import com.example.util.writeIuranKkReportPdfToStream
 import com.example.util.writeLpjPdfToStream
+import com.example.util.writeSingleKkIuranPdfToStream
 import com.example.util.writeSingleKwitansiPdfToStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
-
-private enum class SekLpjSubView {
-    BKU,
-    LPJ,
-    KWITANSI
-}
-
-private enum class KwitansiFilter {
-    SEMUA,
-    PENGELUARAN,
-    PEMASUKAN
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,7 +111,11 @@ fun SekretarisLpjTab(
     onSavedPdf: () -> Unit,
     onSavedKwitansiPdf: () -> Unit,
     onExportError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    workspace: MasjidWorkspace? = null,
+    selectedSubView: SekLpjSubView = SekLpjSubView.BKU,
+    onSelectSubView: (SekLpjSubView) -> Unit = {},
+    onSavedIuranKkPdf: () -> Unit = onSavedPdf
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -123,19 +127,23 @@ fun SekretarisLpjTab(
     var selectedFilter by rememberSaveable { mutableStateOf(LpjPeriodFilter.SEMUA) }
     var selectedMonth by rememberSaveable { mutableIntStateOf(currentMonth) }
     var selectedYear by rememberSaveable { mutableIntStateOf(currentYear) }
-    var selectedSubView by rememberSaveable { mutableStateOf(SekLpjSubView.BKU) }
-    var kwitansiFilter by rememberSaveable { mutableStateOf(KwitansiFilter.SEMUA) }
     var includeKwitansiInPdf by rememberSaveable { mutableStateOf(true) }
     var showProfileDialog by rememberSaveable { mutableStateOf(false) }
+
+    var iuranSearchQuery by rememberSaveable { mutableStateOf("") }
+    var iuranSelectedRt by rememberSaveable { mutableStateOf<String?>(null) }
+    var iuranStatusFilter by rememberSaveable { mutableStateOf(KkIuranStatusFilter.SEMUA) }
 
     var monthMenuExpanded by remember { mutableStateOf(false) }
     var yearMenuExpanded by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
     var pendingSingleKwitansi by remember { mutableStateOf<LpjKwitansiItem?>(null) }
+    var pendingSingleKkRow by remember { mutableStateOf<KkIuranSummaryRow?>(null) }
 
     val report: SekretarisLpjReport = remember(
         uiState,
         reportProfile,
+        workspace,
         selectedFilter,
         selectedMonth,
         selectedYear
@@ -148,16 +156,35 @@ fun SekretarisLpjTab(
             donaturEntries = uiState.donaturEntries,
             pemasukanLainEntries = uiState.pemasukanLainEntries,
             pengeluaranEntries = uiState.pengeluaranEntries,
-            profile = reportProfile
+            profile = reportProfile,
+            workspace = workspace
         )
     }
 
-    val filteredKwitansi = remember(report.kwitansiList, kwitansiFilter) {
-        when (kwitansiFilter) {
-            KwitansiFilter.SEMUA -> report.kwitansiList
-            KwitansiFilter.PENGELUARAN -> report.kwitansiList.filter { !it.isPemasukan }
-            KwitansiFilter.PEMASUKAN -> report.kwitansiList.filter { it.isPemasukan }
-        }
+    val iuranKkReport: SekretarisIuranKkReport = remember(
+        uiState.kkList,
+        uiState.infaqEntries,
+        reportProfile,
+        workspace,
+        selectedFilter,
+        selectedMonth,
+        selectedYear,
+        iuranSelectedRt,
+        iuranStatusFilter,
+        iuranSearchQuery
+    ) {
+        buildSekretarisIuranKkReport(
+            filter = selectedFilter,
+            selectedMonth = selectedMonth,
+            selectedYear = selectedYear,
+            kkList = uiState.kkList,
+            infaqEntries = uiState.infaqEntries,
+            profile = reportProfile,
+            selectedRt = iuranSelectedRt,
+            statusFilter = iuranStatusFilter,
+            searchQuery = iuranSearchQuery,
+            workspace = workspace
+        )
     }
 
     val createFullPdfLauncher = rememberLauncherForActivityResult(
@@ -175,6 +202,51 @@ fun SekretarisLpjTab(
                 }
                 isExporting = false
                 if (succeeded) onSavedPdf() else onExportError()
+            }
+        }
+    }
+
+    val createIuranKkPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isExporting = true
+                val succeeded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            writeIuranKkReportPdfToStream(iuranKkReport, out)
+                        } ?: error("Output stream unavailable")
+                    }.isSuccess
+                }
+                isExporting = false
+                if (succeeded) onSavedIuranKkPdf() else onExportError()
+            }
+        }
+    }
+
+    val createSingleKkIuranLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val kkTarget = pendingSingleKkRow
+        pendingSingleKkRow = null
+        if (uri != null && kkTarget != null) {
+            scope.launch {
+                isExporting = true
+                val succeeded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            writeSingleKkIuranPdfToStream(
+                                row = kkTarget,
+                                periodLabel = iuranKkReport.periodLabel,
+                                profile = report.profile,
+                                outputStream = out
+                            )
+                        } ?: error("Output stream unavailable")
+                    }.isSuccess
+                }
+                isExporting = false
+                if (succeeded) onSavedIuranKkPdf() else onExportError()
             }
         }
     }
@@ -334,29 +406,31 @@ fun SekretarisLpjTab(
                     }
                 }
 
-                // Opsi sertakan lampiran kwitansi otomatis di PDF
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                // Opsi sertakan lampiran kwitansi otomatis di PDF (khusus BKU & LPJ)
+                if (selectedSubView == SekLpjSubView.BKU || selectedSubView == SekLpjSubView.LPJ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                     ) {
-                        Text(
-                            text = stringResource(R.string.sek_bku_include_kwitansi),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = includeKwitansiInPdf,
-                            onCheckedChange = { includeKwitansiInPdf = it },
-                            modifier = Modifier.testTag("sek_lpj_include_kwitansi_switch")
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sek_bku_include_kwitansi),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = includeKwitansiInPdf,
+                                onCheckedChange = { includeKwitansiInPdf = it },
+                                modifier = Modifier.testTag("sek_lpj_include_kwitansi_switch")
+                            )
+                        }
                     }
                 }
 
@@ -365,7 +439,13 @@ fun SekretarisLpjTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { createFullPdfLauncher.launch(report.suggestedFileName) },
+                        onClick = {
+                            if (selectedSubView == SekLpjSubView.IURAN_KK) {
+                                createIuranKkPdfLauncher.launch(iuranKkReport.suggestedFileName)
+                            } else {
+                                createFullPdfLauncher.launch(report.suggestedFileName)
+                            }
+                        },
                         enabled = !isExporting,
                         modifier = Modifier
                             .weight(1.1f)
@@ -386,9 +466,14 @@ fun SekretarisLpjTab(
                         onClick = {
                             scope.launch {
                                 isExporting = true
+                                val isIuranKk = selectedSubView == SekLpjSubView.IURAN_KK
                                 val result = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        val file = exportLpjPdfToCache(context, report, includeKwitansiInPdf)
+                                        val file = if (isIuranKk) {
+                                            exportIuranKkReportPdfToCache(context, iuranKkReport)
+                                        } else {
+                                            exportLpjPdfToCache(context, report, includeKwitansiInPdf)
+                                        }
                                         FileProvider.getUriForFile(
                                             context,
                                             "${context.packageName}.fileprovider",
@@ -398,13 +483,15 @@ fun SekretarisLpjTab(
                                 }
                                 isExporting = false
                                 result.onSuccess { pdfUri ->
+                                    val subject = if (isIuranKk) {
+                                        "Rincian Iuran KK ${report.profile.namaMasjid} - ${iuranKkReport.periodLabel}"
+                                    } else {
+                                        "BKU & LPJ ${report.profile.namaMasjid} - ${report.periodLabel}"
+                                    }
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "application/pdf"
                                         putExtra(Intent.EXTRA_STREAM, pdfUri)
-                                        putExtra(
-                                            Intent.EXTRA_SUBJECT,
-                                            "BKU & LPJ ${report.profile.namaMasjid} - ${report.periodLabel}"
-                                        )
+                                        putExtra(Intent.EXTRA_SUBJECT, subject)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                     context.startActivity(Intent.createChooser(shareIntent, null))
@@ -431,8 +518,13 @@ fun SekretarisLpjTab(
 
                     OutlinedButton(
                         onClick = {
-                            runCatching { printLpjDocument(context, report, includeKwitansiInPdf) }
-                                .onFailure { onExportError() }
+                            runCatching {
+                                if (selectedSubView == SekLpjSubView.IURAN_KK) {
+                                    printIuranKkReportDocument(context, iuranKkReport)
+                                } else {
+                                    printLpjDocument(context, report, includeKwitansiInPdf)
+                                }
+                            }.onFailure { onExportError() }
                         },
                         enabled = !isExporting,
                         modifier = Modifier
@@ -455,7 +547,7 @@ fun SekretarisLpjTab(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
 
-                // Sub-View Switcher: BKU Otomatis | Ringkasan LPJ | Kwitansi (N)
+                // Sub-View Switcher: BKU | LPJ | Iuran KK | Kwitansi
                 SingleChoiceSegmentedButtonRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -464,20 +556,22 @@ fun SekretarisLpjTab(
                     val options = listOf(
                         SekLpjSubView.BKU to stringResource(R.string.sek_lpj_view_bku),
                         SekLpjSubView.LPJ to stringResource(R.string.sek_lpj_view_lpj),
-                        SekLpjSubView.KWITANSI to stringResource(R.string.sek_lpj_view_kwitansi, report.kwitansiList.size)
+                        SekLpjSubView.IURAN_KK to stringResource(R.string.sek_lpj_view_iuran_kk),
+                        SekLpjSubView.KWITANSI to stringResource(R.string.sek_lpj_view_kwitansi)
                     )
                     options.forEachIndexed { idx, (view, label) ->
                         SegmentedButton(
                             shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
-                            onClick = { selectedSubView = view },
+                            onClick = { onSelectSubView(view) },
                             selected = selectedSubView == view,
+                            icon = {},
                             modifier = Modifier.testTag("sek_lpj_subview_${view.name.lowercase()}")
                         ) {
                             Text(
                                 text = label,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelSmall
                             )
                         }
                     }
@@ -610,34 +704,113 @@ fun SekretarisLpjTab(
                 }
             }
 
-            SekLpjSubView.KWITANSI -> {
+            SekLpjSubView.IURAN_KK -> {
                 item {
-                    Row(
+                    SekretarisIuranKkHeaderBlock(
+                        report = iuranKkReport,
+                        searchQuery = iuranSearchQuery,
+                        onSearchQueryChange = { iuranSearchQuery = it },
+                        selectedRt = iuranSelectedRt,
+                        onSelectRt = { iuranSelectedRt = it },
+                        statusFilter = iuranStatusFilter,
+                        onSelectStatusFilter = { iuranStatusFilter = it },
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 720.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    )
+                }
+
+                if (iuranKkReport.rows.isEmpty()) {
+                    item {
+                        LpjEmptyBox(
+                            text = stringResource(R.string.sek_iuran_kk_empty),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                        )
+                    }
+                } else {
+                    items(iuranKkReport.rows, key = { "iuran_kk_${it.kkKey}" }) { row ->
+                        KkIuranSummaryCard(
+                            row = row,
+                            isExporting = isExporting,
+                            onSavePdf = {
+                                pendingSingleKkRow = row
+                                createSingleKkIuranLauncher.launch(row.suggestedFileName)
+                            },
+                            onSharePdf = {
+                                scope.launch {
+                                    isExporting = true
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val file = exportSingleKkIuranPdfToCache(
+                                                context = context,
+                                                row = row,
+                                                periodLabel = iuranKkReport.periodLabel,
+                                                profile = report.profile
+                                            )
+                                            FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                file
+                                            )
+                                        }
+                                    }
+                                    isExporting = false
+                                    result.onSuccess { uri ->
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/pdf"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            putExtra(
+                                                Intent.EXTRA_SUBJECT,
+                                                "Rincian Iuran ${row.namaKk} (RT ${row.rt}) - ${iuranKkReport.periodLabel}"
+                                            )
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, null))
+                                    }.onFailure {
+                                        onExportError()
+                                    }
+                                }
+                            },
+                            onPrint = {
+                                runCatching {
+                                    printSingleKkIuranDocument(
+                                        context = context,
+                                        row = row,
+                                        periodLabel = iuranKkReport.periodLabel,
+                                        profile = report.profile
+                                    )
+                                }.onFailure { onExportError() }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                        )
+                    }
+                }
+            }
+
+            SekLpjSubView.KWITANSI -> {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f))
                     ) {
-                        FilterChip(
-                            selected = kwitansiFilter == KwitansiFilter.SEMUA,
-                            onClick = { kwitansiFilter = KwitansiFilter.SEMUA },
-                            label = { Text(stringResource(R.string.sek_kwitansi_filter_all)) }
-                        )
-                        FilterChip(
-                            selected = kwitansiFilter == KwitansiFilter.PENGELUARAN,
-                            onClick = { kwitansiFilter = KwitansiFilter.PENGELUARAN },
-                            label = { Text(stringResource(R.string.sek_kwitansi_filter_keluar)) }
-                        )
-                        FilterChip(
-                            selected = kwitansiFilter == KwitansiFilter.PEMASUKAN,
-                            onClick = { kwitansiFilter = KwitansiFilter.PEMASUKAN },
-                            label = { Text(stringResource(R.string.sek_kwitansi_filter_masuk)) }
+                        Text(
+                            text = stringResource(R.string.sek_kwitansi_expense_only_note, report.kwitansiList.size),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
                 }
 
-                if (filteredKwitansi.isEmpty()) {
+                if (report.kwitansiList.isEmpty()) {
                     item {
                         LpjEmptyBox(
                             text = stringResource(R.string.sek_kwitansi_empty),
@@ -647,7 +820,7 @@ fun SekretarisLpjTab(
                         )
                     }
                 } else {
-                    items(filteredKwitansi, key = { it.nomorBukti }) { kw ->
+                    items(report.kwitansiList, key = { it.nomorBukti }) { kw ->
                         KwitansiOtomatisCard(
                             kwitansi = kw,
                             isExporting = isExporting,
